@@ -7,6 +7,7 @@ import os
 import time
 from abc import ABC, abstractmethod
 
+import anthropic
 import httpx
 
 from llm_client import TIMEOUT_SECONDS, ChatResult, LLMError, chat as ollama_chat
@@ -32,6 +33,61 @@ class LLMProvider(ABC):
         stop: list[str] | None = None,
     ) -> ChatResult:
         """Send the messages and return the answer in the same ChatResult shape for every provider."""
+
+
+def split_system(messages: list[dict[str, str]]) -> tuple[str | None, list[dict[str, str]]]:
+    """Take a leading {"role": "system"} message out of the list. Pure: no network.
+
+    Callers keep sending Step 03-shaped messages (system first) to every provider;
+    the Messages API wants the system prompt as its own system=... parameter instead.
+    Returns (system text or None, the other messages). The input list is not changed.
+    """
+    system = None
+    rest = messages
+    if messages and messages[0].get("role") == "system":
+        system = messages[0]["content"]
+        rest = messages[1:]  # a new list: the caller's list (their chat history) stays as it is
+
+    # A system message later in the list has no place in the Messages API: fail before sending.
+    for message in rest:
+        if message.get("role") == "system":
+            raise LLMError("A system message is only allowed as the first message.")
+
+    return system, rest
+
+
+def parse_anthropic_message(message, duration_seconds: float) -> ChatResult:
+    """Map the SDK's Message object to our ChatResult. Pure: no network.
+
+    Reads attributes (message.content, message.usage), not dict keys, so any object
+    shaped like a Message works: the tests use types.SimpleNamespace.
+    Text comes from text blocks only: a thinking block (or tool_use, Step 10) can come first.
+    No text block at all gives "" (like parse_openai_response on a tool call); stop_reason says why.
+    """
+    texts = [block.text for block in message.content if block.type == "text"]
+    return ChatResult(
+        text="".join(texts),
+        input_tokens=message.usage.input_tokens,
+        output_tokens=message.usage.output_tokens,
+        duration_seconds=duration_seconds,
+        stop_reason=message.stop_reason or "unknown",  # end_turn, max_tokens, stop_sequence... passed as is
+    )
+
+
+def describe_status_error(error) -> str:
+    """One line for an SDK APIStatusError: status, error type, message and request_id. Pure: no network.
+
+    The SDK's error.request_id comes from the request-id header. Real Claude sends it;
+    Ollama doesn't (Task 2 step 1), but puts request_id in the error body, so look there too.
+    """
+    request_id = error.request_id
+    if request_id is None and isinstance(error.body, dict):
+        request_id = error.body.get("request_id")
+
+    text = f"HTTP {error.status_code} {error.type or 'error'}: {error.api_message or error.body}"
+    if request_id:
+        text += f" (request_id: {request_id})"
+    return text
 
 
 def parse_openai_response(data: dict, duration_seconds: float) -> ChatResult:
@@ -146,17 +202,99 @@ class OpenAICompatibleProvider(LLMProvider):
         return parse_openai_response(response.json(), duration)
 
 
+class AnthropicProvider(LLMProvider):
+    """The Messages API through the official anthropic SDK (Step 04, Task 2).
+
+    Local Ollama now (base_url="http://127.0.0.1:11434", api_key="ollama"),
+    real Claude later (base_url=None, a real key): same code, only the settings change.
+    """
+
+    name = "anthropic"
+
+    def __init__(self, model: str, api_key: str, base_url: str | None = None,
+                 default_max_tokens: int = 1024, allow_sampling_params: bool = False):
+        self.model = model
+        self.base_url = base_url or "https://api.anthropic.com"  # only for error messages
+        self.default_max_tokens = default_max_tokens
+        # Claude 4.7+ answers 400 to temperature (Ollama accepts it), so it's off unless asked for.
+        self.allow_sampling_params = allow_sampling_params
+        # One client per provider, built once: it keeps a connection pool, so every chat()
+        # reuses the open connection instead of a new TCP (and TLS) handshake.
+        # base_url=None means the SDK's default: the real Anthropic API.
+        self.client = anthropic.Anthropic(base_url=base_url, api_key=api_key, timeout=TIMEOUT_SECONDS)
+
+    def chat(
+        self,
+        messages: list[dict[str, str]],
+        *,
+        temperature: float | None = None,
+        max_tokens: int | None = None,
+        seed: int | None = None,
+        stop: list[str] | None = None,
+    ) -> ChatResult:
+        # Checks first: nothing is sent when one fails.
+        if seed is not None:
+            raise UnsupportedParameterError(f"{self.name} can't use seed: the Messages API has no seed parameter.")
+        if temperature is not None and not self.allow_sampling_params:
+            raise UnsupportedParameterError(
+                f"{self.name} doesn't send temperature by default: Claude 4.7 and newer answer HTTP 400. "
+                "Steer the model with the prompt instead, or pass allow_sampling_params=True "
+                "for a server that accepts it (local Ollama)."
+            )
+
+        system, rest = split_system(messages)
+        request = {
+            "model": self.model,
+            # Required in the Messages API. `is None`, not `or`: max_tokens=0 is a real value.
+            "max_tokens": self.default_max_tokens if max_tokens is None else max_tokens,
+            "messages": rest,
+        }
+        # Optional fields: only sent when given.
+        if system:
+            request["system"] = system
+        if stop:
+            request["stop_sequences"] = stop  # same idea, Anthropic's name
+        if temperature is not None:
+            request["temperature"] = temperature  # only reached with allow_sampling_params=True
+
+        start = time.perf_counter()
+        # Turn the SDK's exceptions into LLMError, so callers only catch one type and never see the SDK.
+        # Narrower classes first: APITimeoutError is an APIConnectionError, and
+        # AuthenticationError / NotFoundError are APIStatusErrors.
+        try:
+            message = self.client.messages.create(**request)
+        except anthropic.APITimeoutError as e:
+            raise LLMError(f"No answer from {self.base_url} within {TIMEOUT_SECONDS}s.") from e
+        except anthropic.APIConnectionError as e:
+            raise LLMError(f"Can't reach {self.base_url}. Is the server (the Ollama app) running?") from e
+        except anthropic.AuthenticationError as e:
+            raise LLMError(f"{self.name} rejected the API key. Check LLM_API_KEY. {describe_status_error(e)}") from e
+        except anthropic.NotFoundError as e:
+            raise LLMError(
+                f"Model or endpoint not found: {self.model} at {self.base_url}. "
+                f"On Ollama: ollama pull {self.model}. {describe_status_error(e)}"
+            ) from e
+        except anthropic.APIStatusError as e:
+            raise LLMError(f"{self.name} request failed: {describe_status_error(e)}") from e
+        # No timing in the response, so measure it here (includes the HTTP round trip).
+        duration = time.perf_counter() - start
+        return parse_anthropic_message(message, duration)
+
+
 DEFAULT_MODEL = "qwen2.5:3b"
-SUPPORTED_PROVIDERS = ("ollama", "openai_compat")
+SUPPORTED_PROVIDERS = ("ollama", "openai_compat", "anthropic")
 
 
 def get_provider() -> LLMProvider:
     """Build the provider chosen by env vars, like Laravel's DB_CONNECTION / MAIL_MAILER.
 
-    LLM_PROVIDER  ollama (default) | openai_compat
+    LLM_PROVIDER  ollama (default) | openai_compat | anthropic
     LLM_MODEL     model name (default qwen2.5:3b)
-    LLM_BASE_URL  openai_compat only, e.g. http://127.0.0.1:11434/v1
-    LLM_API_KEY   openai_compat only. Never in code. Any value works for local Ollama.
+    LLM_BASE_URL  openai_compat: required, e.g. http://127.0.0.1:11434/v1
+                  anthropic: optional, e.g. http://127.0.0.1:11434 (unset = the real Anthropic API)
+    LLM_API_KEY   openai_compat and anthropic. Never in code. Any value works for local Ollama.
+    LLM_ALLOW_SAMPLING_PARAMS  anthropic only: "1" sends temperature (Ollama accepts it,
+                  Claude 4.7+ answers 400). Off unless set.
     """
     provider = os.environ.get("LLM_PROVIDER", "ollama").strip().lower()
     model = os.environ.get("LLM_MODEL", DEFAULT_MODEL)
@@ -179,5 +317,19 @@ def get_provider() -> LLMProvider:
                 'For local Ollama any value works: $env:LLM_API_KEY="ollama"'
             )
         return OpenAICompatibleProvider(base_url, api_key, model)
+
+    if provider == "anthropic":
+        api_key = os.environ.get("LLM_API_KEY")
+        if not api_key:
+            raise LLMError(
+                "LLM_PROVIDER=anthropic needs LLM_API_KEY in the environment (never in code). "
+                'For local Ollama any value works: $env:LLM_API_KEY="ollama"'
+            )
+        # Optional: None (unset or empty) makes the SDK use the real Anthropic API.
+        base_url = os.environ.get("LLM_BASE_URL") or None
+        # Off unless asked for: forgetting it on Ollama gives a clear error on your machine,
+        # forgetting to turn it off on Claude would give HTTP 400 in production.
+        allow_sampling = os.environ.get("LLM_ALLOW_SAMPLING_PARAMS", "").strip().lower() in ("1", "true", "yes")
+        return AnthropicProvider(model, api_key, base_url, allow_sampling_params=allow_sampling)
 
     raise LLMError(f"Unknown LLM_PROVIDER={provider!r}. Use one of: {', '.join(SUPPORTED_PROVIDERS)}")

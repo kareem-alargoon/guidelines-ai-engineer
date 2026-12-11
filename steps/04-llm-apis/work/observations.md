@@ -161,3 +161,96 @@
 1. **الـ fields (رد Ollama مقابل مثال الـ docs):** نفس الشكل (`id`، و `type`، و `role`، و `model`، و `content` كـ list of blocks، و `stop_reason`، و `usage`). **ناقص:** `stop_sequence` (الـ key نفسه مش موجود). **زيادة:** `usage.cache_read_input_tokens`، ومعناه زي Anthropic: `input_tokens` هو الجزء اللي **مش** من الـ cache (1 + 34 = 35). التفاصيل في جزء 1.
 2. **الـ input tokens (`/api/chat` مقابل `/v1/messages`):** متطابقة لما الـ cache فاضي (32 = 32). بس ممكن تختلف بسبب: (أ) معنى الرقم مع الـ caching (`/v1/messages` طلّع 1 لنفس الـ prompt بعد الـ cache، و `/api/chat` طلّع 32)، (ب) الـ chat template والحاجات اللي بتتضاف للـ prompt (الـ system الـ default بتاع الـ Modelfile، والـ tools...)، (ج) tokenizer مختلف على Claude الحقيقي. التفاصيل في جزء 5.
 3. **الـ prefill:** اشتغل على Ollama (`'A'` و `max_tokens`، يعني تكملة بس، بس الإجابة غلط). وعلى **Claude Opus 5.5 هيرجع HTTP 400 `invalid_request_error`**، و `messages_create_raw` هترميه `LLMError`. التفاصيل في جزء 6.
+
+---
+
+## Task 2 — `AnthropicProvider` بالـ SDK الرسمي
+
+> **الكود:** `providers.py` (`split_system`، و `parse_anthropic_message`، و `describe_status_error`، و `AnthropicProvider`، و `get_provider()` بـ `LLM_PROVIDER=anthropic`)، و 15 test جديد في `test_providers.py` (**30 tests passed**، من غير network)، وتجربتين: `experiments/anthropic_errors.py` و `experiments/same_line.py`. والـ SDK: `anthropic` 2.20.0.
+
+### 1. شكل الـ `Message` اللي الـ SDK بيرجّعه (في الـ REPL، على Ollama)
+
+`client.messages.create(model="qwen2.5:3b", max_tokens=50, system="Answer in one short sentence.", messages=[user "What is Laravel?"])`:
+
+| الـ expression | النتيجة |
+|---|---|
+| `type(message)` | `anthropic.types.message.Message` (Pydantic model، **مش dict**) |
+| `message.content` | `[TextBlock(citations=None, text='Laravel is a PHP framework ...', type='text')]` |
+| `message.usage` | `Usage(... cache_read_input_tokens=0, input_tokens=23, output_tokens=25, ...)`، وباقي الـ fields (`cache_creation`، و `service_tier`، و `inference_geo`...) بـ `None` |
+| `message.stop_reason` | `'end_turn'` |
+| `message._request_id` | **`None`** (الـ REPL مطبعش حاجة) |
+
+**القراءة:**
+- الرد **attributes** (`message.content`) مش keys (`data["content"]`) زي Task 1. عشان كده `parse_anthropic_message` اتعملها test بـ `types.SimpleNamespace` (object شكله زي `Message`)، من غير network.
+- **`_request_id` بـ `None` على Ollama:** الـ SDK بياخده من الـ **header** اسمه `request-id`، و Ollama مش بيبعته. بس Ollama بيحط `request_id` **جوه الـ error body** (Task 1، جزء 4). عشان كده `describe_status_error` بتدوّر في الـ header الأول (`error.request_id`)، ولو `None` في `error.body`.
+
+### 2. الـ provider على Ollama (في الـ REPL)
+
+| النداء | النتيجة |
+|---|---|
+| `chat([system, user "What is Laravel?"])` | رد جملة واحدة، `input_tokens=23`، `output_tokens=23`، `stop_reason='end_turn'`. الـ system اتفصل لوحده (`split_system`) |
+| `chat([user "Count from 1 to 10, comma separated."], stop=["5"])` | `text='1, 2, 3, 4, '`، و `stop_reason=` **`'end_turn'`** |
+| `chat([user "Hi"], temperature=0)` | `UnsupportedParameterError` من الـ check في `chat()`، **قبل** أي request |
+
+- **الـ stop اشتغل** (النص وقف قبل الـ `"5"`، والـ `"5"` نفسها مش في النص)، **بس** الـ `stop_reason` طلع `end_turn` مش `stop_sequence`. ده متوافق مع الشرح 05 جزء 5: Ollama بيرجّع `end_turn` و `max_tokens` و `tool_use` بس، ومن غير field الـ `stop_sequence` (Task 1، جزء 1). على Claude الحقيقي المفروض `stop_reason: "stop_sequence"` و `stop_sequence: "5"`.
+
+### 3. الـ errors (`experiments/anthropic_errors.py`)
+
+| الحالة | الوقت | الـ `LLMError` | `caused by` |
+|---|:---:|---|---|
+| موديل مش موجود (`qwen9:1b`)، Ollama شغّال | 0.0 ث | `Model or endpoint not found: qwen9:1b at http://127.0.0.1:11434. On Ollama: ollama pull qwen9:1b. HTTP 404 not_found_error: model 'qwen9:1b' not found (request_id: req_b69cf1aea2f7653745c7d179)` | `NotFoundError` |
+| `qwen2.5:3b`، Ollama شغّال | 0.8 ث | (رد عادي، اتقطع عند `max_tokens=20`) | — |
+| الاتنين، و Ollama **مقفول** | **7.5 ث** | `Can't reach http://127.0.0.1:11434. Is the server (the Ollama app) running?` | `APIConnectionError` |
+
+**القراءة:**
+- كل exception من الـ SDK طلع `LLMError` (الـ caller بيمسك type واحد ومايعرفش إن فيه SDK)، والـ `raise ... from e` حفظ الأصلية في `e.__cause__`.
+- **الـ `request_id` جه من الـ body:** من غير الـ fallback في `describe_status_error` كانت الرسالة هتطلع من غير id على Ollama.
+- **ليه 7.5 ث مع إن مفيش حد على الـ port؟** قست بـ SDK client على `http://127.0.0.1:1` (المساعد، نفس الجهاز):
+
+  | `max_retries` | الوقت |
+  |---|:---:|
+  | `0` (محاولة واحدة) | 2.04 ث |
+  | `2` (الـ default بتاع الـ SDK) | 7.45 ث |
+
+  يعني سببين مع بعض: (1) **Windows** بيعيد محاولة الـ connect على port مقفول قبل ما يستسلم (~2 ث للمحاولة، نفس اللي حصل مع httpx في Task 1)، و (2) **الـ SDK بيعمل retry لوحده** مرتين بـ backoff بينهم. 3 محاولات × ~2 ث + ~1.5 ث backoff ≈ 7.5 ث. والـ `messages_raw.py` (httpx من غير retries) بيفشل في ~2 ث. Task 6 هتظبط `max_retries` من الـ constructor.
+
+### 4. الإثبات: نفس السطر على الـ 3 providers (`experiments/same_line.py`)
+
+نفس الملف (`get_provider().chat(MESSAGES, max_tokens=60)`، والـ system أول رسالة بشكل Step 03)، والـ env بس اللي اتغيّر في PowerShell:
+
+| `LLM_PROVIDER` | الـ env التاني | الرد | `input_tokens` | `output_tokens` | الوقت | `stop_reason` |
+|---|---|---|:---:|:---:|:---:|---|
+| (مش موجود ← `ollama`) | — | `'Laravel is a PHP framework for web applications that follows the Model-View-Controller (MVC) architectural pattern.'` | 23 | 25 | 2.60 ث | `stop` |
+| `openai_compat` | `LLM_BASE_URL=http://127.0.0.1:11434/v1`، `LLM_API_KEY=ollama` | `'Laravel is a web application framework with routing, view rendering, middleware, authentication, and unit testing support.'` | 23 | 23 | 0.99 ث | `stop` |
+| `anthropic` | `LLM_BASE_URL=http://127.0.0.1:11434` (**من غير `/v1`**)، `LLM_API_KEY=ollama` | `'Laravel is a PHP framework for crafting dynamic and beautiful websites and applications.'` | **1** | 16 | 0.62 ث | `end_turn` |
+| `anthropic` من غير `LLM_API_KEY` | — | `LLMError: LLM_PROVIDER=anthropic needs LLM_API_KEY in the environment (never in code). ...` | | | | |
+
+**القراءة:**
+- ✅ **الـ 3 ردوا من نفس السطر**، والـ system اتبعت صح للتلاتة. وده المقصود من الـ interface: زي `MAIL_MAILER` في Laravel.
+- **`/v1` في `LLM_BASE_URL`:** `OpenAICompatibleProvider` بيزوّد `/chat/completions` بس، فالـ URL لازم يبقى فيه `/v1`. والـ SDK بيزوّد `/v1/messages` لوحده، فالـ URL من غيره (ولو اتحط هيروح لـ `/v1/v1/messages`).
+- **`input_tokens=1` في الـ anthropic:** نفس ملاحظة Task 1 (جزء 1 و 5): `input_tokens` في الـ Messages API = الجزء **اللي مش من الـ cache** بس، والـ prompt كان في الـ cache من التشغيلتين اللي قبله. و `parse_anthropic_message` بيقرا `input_tokens` بس، فالرقم ده **مايتحسبش بيه تكلفة**. Task 8 هتضيف `cached_input_tokens`.
+- **`stop_reason` بأسماء مختلفة لنفس الحدث** (`stop` مقابل `end_turn`)، و `ChatResult` بينقله زي ما هو. يعني أي كود بيشيّك على `stop_reason` لسه لازم يعرف الـ provider (`length` في Ollama = `max_tokens` في Anthropic).
+- ⚠️ **الأوقات مش مقارنة عادلة:** التشغيلة الأولى بعد ما Ollama اتفتح من جديد (تجربة جزء 3)، فغالباً فيها تحميل الموديل. و `ollama` بياخد `total_duration` من الـ server، والاتنين التانيين بيقيسوا من الكود ومعاهم الـ HTTP round trip.
+- الردود الـ 3 مختلفة، لأن مفيش `temperature` اتبعت (الـ default sampling)، ومفيش `seed`.
+
+---
+
+### 📋 إجابات أسئلة Task 2 (للـ PR)
+
+**1. ليه `allow_sampling_params=False` هو الـ default؟**
+لأن الغلطتين مش زي بعض:
+- **لو الـ default كان `True` ونسيت تقفله:** الكود يعدّي كل التجارب على Ollama (بيقبل `temperature`)، وأول ما تحوّل لـ Claude 4.7+ كل request فيه `temperature` يترفض بـ **HTTP 400 في production**، قدام المستخدمين، وبعد ما الكود اتعمله deploy.
+- **لو الـ default `False` ونسيت تفتحه:** تاخد `UnsupportedParameterError` **على جهازك، قبل أي request**، برسالة بتقول الحل (`allow_sampling_params=True` أو `LLM_ALLOW_SAMPLING_PARAMS=1`).
+
+يعني الـ default الآمن هو اللي يخلّي الغلطة تبان **بدري وفي مكان رخيص**. وده نفس مبدأ "fail fast" اللي في `OpenAICompatibleProvider` (الـ `context_size` بيفشل في الـ constructor). وكمان على Claude الصح أصلاً إنك توجّه الموديل بالـ **prompt** مش بالـ `temperature` (الشرح 02 جزء 1.1). وعشان كده `get_provider()` بيقرا `LLM_ALLOW_SAMPLING_PARAMS` (مقفول لو مش موجود)، بدل ما يستنتجه من الـ `base_url`.
+
+**2. إيه اللي ماتقدرش تتأكد منه على Ollama، ومحتاج Claude الحقيقي؟**
+1. **الـ `temperature`:** Ollama بيقبله، و Claude 4.7+ بيرجّع 400 (ومن API version `2026-10-21` أي قيمة خالص). الـ check بتاعنا بيمنعه، بس الـ 400 نفسها ماشفنهاش.
+2. **`stop_reason: "stop_sequence"` و field الـ `stop_sequence`:** Ollama رجّع `end_turn` رغم إن الـ stop اشتغل (جزء 2).
+3. **الـ `request_id` من الـ header** (`error.request_id` و `message._request_id`): Ollama مش بيبعت `request-id` (جزء 1)، فإحنا جرّبنا الـ fallback من الـ body بس.
+4. **الـ tokens والتكلفة:** أرقام Ollama بـ tokenizer الـ Qwen، و Claude الجديد tokenizer تاني (~30% أكتر لنفس النص). والـ `cache_creation_input_tokens` والـ `cache_control` مش مدعومين في Ollama (Task 8 و Bonus B1).
+5. **الـ thinking blocks قبل الـ text:** الـ test بتاع `parse_anthropic_message` بيغطيها بـ object وهمي، بس `qwen2.5:3b` مابيرجّعش thinking، فمشفنهاش في رد حقيقي.
+6. **الـ errors الحقيقية:** 401 بـ key غلط (Ollama مش بيتشيك على الـ key أصلاً)، و 429 (rate limit و spend limit)، و 529 (overloaded)، و 400 بتاعة الـ prefill (Task 1). يعني فرع `AuthenticationError` وفرع الـ `APIStatusError` العام في `chat()` ماتجرّبوش.
+7. **`stop_reason: "refusal"`** (ومعاها `stop_details`، الشرح 02 جزء 1.1): Ollama مابيرجّعهاش، فماشفناش إزاي `ChatResult` بيبان مع رفض حقيقي.
+8. **الجودة والسلوك:** الموديل `qwen2.5:3b` مش Claude. يعني الإجابات، والالتزام بالـ system prompt، والـ structured outputs (Task 5) كلها هتختلف.
+9. **السرعة والـ connection pool:** على Ollama الـ connection local ومن غير TLS، ففايدة الـ client الواحد (الـ handshake مرة واحدة) مش هتبان غير على `api.anthropic.com`.
