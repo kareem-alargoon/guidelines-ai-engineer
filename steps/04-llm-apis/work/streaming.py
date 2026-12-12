@@ -14,7 +14,7 @@ from dataclasses import dataclass
 import anthropic
 import httpx
 
-from llm_client import OLLAMA_URL, TIMEOUT_SECONDS, LLMError
+from llm_client import OLLAMA_URL, TIMEOUT_SECONDS, LLMError, get_options
 from messages_raw import ANTHROPIC_VERSION, build_messages_body
 
 
@@ -69,13 +69,18 @@ def _to_event(event_name: str | None, data: str) -> dict:
 
 
 def stream_ollama_native(messages: list[dict[str, str]], model: str = "qwen2.5:3b",
-                         stats: StreamStats | None = None) -> Iterator[str]:
+                         stats: StreamStats | None = None, *, max_tokens: int | None = None,
+                         context_size: int | None = None) -> Iterator[str]:
     """Stream /api/chat (NDJSON) and yield each piece of text as it arrives.
 
     The numbers come from the last chunk (done: true). stats, if given, is filled at the end.
+    max_tokens (num_predict) and context_size (num_ctx) go in "options", like llm_client.chat (Task 4).
     Nothing is sent until someone loops over the generator.
     """
     body = {"model": model, "messages": messages, "stream": True}
+    options = get_options(max_tokens=max_tokens, context_size=context_size)  # None when both are None
+    if options:
+        body["options"] = options
     start = time.perf_counter()  # before the request: TTFT counts the whole wait
     ttft = None
     last_chunk = {}
@@ -99,6 +104,11 @@ def stream_ollama_native(messages: list[dict[str, str]], model: str = "qwen2.5:3
         raise LLMError(f"Can't reach Ollama at {OLLAMA_URL}. Make sure the Ollama app is running.") from e
     except httpx.TimeoutException as e:
         raise LLMError(f"Ollama didn't answer within {TIMEOUT_SECONDS}s.") from e
+    # Any other network failure, e.g. Ollama closed while it was writing (ReadError,
+    # RemoteProtocolError). TransportError is their parent, so it comes after the narrow ones (Task 4).
+    except httpx.TransportError as e:
+        raise LLMError(f"The connection to {OLLAMA_URL} dropped in the middle of the reply. "
+                       "Is the Ollama app still running?") from e
 
     if stats is not None:
         stats.ttft_seconds = ttft or 0.0
@@ -154,6 +164,11 @@ def stream_messages_sse(messages: list[dict[str, str]], model: str = "qwen2.5:3b
         raise LLMError(f"Can't reach {OLLAMA_URL}. Is the server (the Ollama app) running?") from e
     except httpx.TimeoutException as e:
         raise LLMError(f"No answer from {OLLAMA_URL} within {TIMEOUT_SECONDS}s.") from e
+    # Any other network failure, e.g. Ollama closed while it was writing (ReadError,
+    # RemoteProtocolError). TransportError is their parent, so it comes after the narrow ones (Task 4).
+    except httpx.TransportError as e:
+        raise LLMError(f"The connection to {OLLAMA_URL} dropped in the middle of the reply. "
+                       "Is the Ollama app still running?") from e
 
     if stats is not None:
         stats.ttft_seconds = ttft or 0.0
@@ -185,7 +200,9 @@ def stream_with_sdk(client: anthropic.Anthropic, messages: list[dict[str, str]],
             final = stream.get_final_message()  # a full Message, like messages.create() returns
     # Narrow first: APIConnectionError and APIStatusError are both APIErrors.
     except anthropic.APIConnectionError as e:
-        raise LLMError(f"Can't reach {client.base_url}. Is the server (the Ollama app) running?") from e
+        # The SDK raises this both before the first byte and when the server dies mid-reply (Task 4).
+        where = "dropped in the middle of the reply" if ttft is not None else "couldn't be made"
+        raise LLMError(f"The connection to {client.base_url} {where}. Is the server (the Ollama app) running?") from e
     except anthropic.APIStatusError as e:
         raise LLMError(f"Messages API returned HTTP {e.status_code}: {e.message}") from e
     except anthropic.APIError as e:  # e.g. an error event in the middle of the stream
@@ -194,8 +211,14 @@ def stream_with_sdk(client: anthropic.Anthropic, messages: list[dict[str, str]],
     if stats is not None:
         stats.ttft_seconds = ttft or 0.0
         stats.total_seconds = time.perf_counter() - start
-        stats.input_tokens = final.usage.input_tokens
-        stats.output_tokens = final.usage.output_tokens
+        # The whole prompt = new + read from the cache + written to the cache (Anthropic's "total input").
+        # On Ollama input_tokens alone is ~1 and the rest is cache_read (Task 3), so add them up:
+        # this is what fills the context window. The cache fields can be None, hence `or 0`.
+        usage = final.usage
+        stats.input_tokens = (usage.input_tokens
+                              + (getattr(usage, "cache_read_input_tokens", None) or 0)
+                              + (getattr(usage, "cache_creation_input_tokens", None) or 0))
+        stats.output_tokens = usage.output_tokens
         stats.stop_reason = final.stop_reason or "unknown"
 
 

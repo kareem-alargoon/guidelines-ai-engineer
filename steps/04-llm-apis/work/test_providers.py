@@ -4,6 +4,7 @@ and AnthropicProvider with its helpers (Step 04, Task 2). No Ollama needed: noth
 Run from the work folder:  python test_providers.py
 """
 import os
+from contextlib import contextmanager
 from types import SimpleNamespace
 
 from llm_client import LLMError
@@ -91,14 +92,14 @@ def test_empty_choices_is_an_llm_error():
 ENV_VARS = ("LLM_PROVIDER", "LLM_MODEL", "LLM_BASE_URL", "LLM_API_KEY", "LLM_ALLOW_SAMPLING_PARAMS")
 
 
-def provider_from_env(**env: str):
+def provider_from_env(context_size: int | None = None, **env: str):
     """Call get_provider() with only these LLM_* vars set, then restore the real environment."""
     saved = {name: os.environ.get(name) for name in ENV_VARS}
     try:
         for name in ENV_VARS:
             os.environ.pop(name, None)
         os.environ.update(env)
-        return get_provider()
+        return get_provider(context_size)
     finally:
         for name, value in saved.items():
             if value is None:
@@ -198,6 +199,14 @@ def test_split_system_does_not_change_the_callers_list():
     history = [SYSTEM_MESSAGE, USER_MESSAGE]
     split_system(history)
     assert history == [SYSTEM_MESSAGE, USER_MESSAGE]
+
+
+def test_split_system_joins_leading_system_messages():
+    # chat_cli after /summarize: the prompt, then the summary, then the conversation (Task 4).
+    summary = {"role": "system", "content": "Summary: the user is Kareem."}
+    system, rest = split_system([SYSTEM_MESSAGE, summary, USER_MESSAGE])
+    assert system == "Be brief.\n\nSummary: the user is Kareem."
+    assert rest == [USER_MESSAGE]
 
 
 def test_split_system_in_the_middle_is_an_llm_error():
@@ -356,6 +365,42 @@ def test_status_error_without_request_id():
     # A body that isn't JSON (e.g. an HTML page from a proxy) comes as a plain string.
     text = describe_status_error(fake_status_error(None, "<html>Not Found</html>"))
     assert "request_id" not in text
+
+
+# --- stream() (Step 04, Task 4) ---
+
+def test_context_size_goes_to_ollama_only():
+    assert provider_from_env(context_size=512).context_size == 512
+    claude = provider_from_env(context_size=512, LLM_PROVIDER="anthropic", LLM_API_KEY="ollama")
+    assert claude.context_size is None  # the server decides the window
+
+
+def test_openai_compat_stream_is_unsupported():
+    provider = OpenAICompatibleProvider("http://127.0.0.1:11434/v1", "ollama", "qwen2.5:3b")
+    try:
+        provider.stream([USER_MESSAGE])
+    except UnsupportedParameterError as e:
+        assert "streaming" in str(e)
+    else:
+        raise AssertionError("expected UnsupportedParameterError")
+
+
+def test_anthropic_stream_sends_the_system_prompt_apart():
+    sent = []
+
+    @contextmanager
+    def stream(**kwargs):
+        sent.append(kwargs)
+        final = SimpleNamespace(usage=SimpleNamespace(input_tokens=5, output_tokens=2), stop_reason="end_turn")
+        yield SimpleNamespace(text_stream=iter(["Hi", "!"]), get_final_message=lambda: final)
+
+    provider = AnthropicProvider("qwen2.5:3b", api_key="ollama", base_url=NO_SERVER)
+    provider.client = SimpleNamespace(messages=SimpleNamespace(stream=stream), base_url=NO_SERVER)
+
+    assert "".join(provider.stream([SYSTEM_MESSAGE, USER_MESSAGE], max_tokens=150)) == "Hi!"
+    assert sent[0]["system"] == "Be brief."  # split_system, like chat()
+    assert sent[0]["messages"] == [USER_MESSAGE]
+    assert sent[0]["max_tokens"] == 150
 
 
 if __name__ == "__main__":

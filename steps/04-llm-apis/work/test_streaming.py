@@ -5,10 +5,14 @@ and like what Ollama really sent (experiments/raw_stream.py).
 Run from the work folder:  uv run python test_streaming.py
 """
 from contextlib import contextmanager
+from types import SimpleNamespace
+
+import httpx
 
 import streaming
 from llm_client import LLMError
-from streaming import StreamStats, parse_ndjson_lines, parse_sse_lines, stream_messages_sse
+from streaming import (StreamStats, parse_ndjson_lines, parse_sse_lines, stream_messages_sse,
+                       stream_ollama_native, stream_with_sdk)
 
 # The basic streaming example from the docs (04-anthropic-streaming.pdf p.6-7), shortened:
 # every event is "event:" + "data:", then a blank line. Note the ping in the middle.
@@ -132,10 +136,16 @@ class FakeResponse:
 
 
 @contextmanager
-def fake_server(lines: list[str]):
-    """Replace httpx.stream inside streaming.py with one that "sends" these lines. No network."""
+def fake_server(lines, sent: list[dict] | None = None):
+    """Replace httpx.stream inside streaming.py with one that "sends" these lines. No network.
+
+    lines can be any iterable, e.g. a generator that raises in the middle (a server that dies).
+    sent, if given, records the keyword arguments of each call (json=body, ...).
+    """
     @contextmanager
     def fake_stream(*args, **kwargs):  # same call shape as httpx.stream("POST", url, ...)
+        if sent is not None:
+            sent.append(kwargs)
         yield FakeResponse(lines)
 
     real_stream = streaming.httpx.stream
@@ -174,6 +184,61 @@ def test_sse_error_event_is_an_llm_error():
         else:
             raise AssertionError("expected LLMError")
     assert pieces == ["Hello"]  # the text before the error still arrived
+
+
+# --- Task 4: what provider.stream() relies on ---
+
+def test_native_stream_sends_max_tokens_and_context_size_as_options():
+    sent = []
+    with fake_server(OLLAMA_NDJSON, sent):
+        list(stream_ollama_native(HI, max_tokens=150, context_size=512))
+    assert sent[0]["json"]["options"] == {"num_predict": 150, "num_ctx": 512}
+
+
+def test_native_stream_without_options_sends_none():
+    sent = []
+    with fake_server(OLLAMA_NDJSON, sent):
+        list(stream_ollama_native(HI))
+    assert "options" not in sent[0]["json"]  # same body as in Task 3
+
+
+def dies_after_first_chunk():
+    """Lines from a server that sends one chunk, then closes the connection (Ollama quit)."""
+    yield OLLAMA_NDJSON[0]
+    raise httpx.ReadError("[WinError 10054] An existing connection was forcibly closed by the remote host")
+
+
+def test_native_stream_dropped_mid_reply_is_an_llm_error():
+    pieces = []
+    with fake_server(dies_after_first_chunk()):
+        try:
+            for piece in stream_ollama_native(HI):
+                pieces.append(piece)
+        except LLMError as e:
+            assert "dropped in the middle of the reply" in str(e)
+        else:
+            raise AssertionError("expected LLMError")
+    assert len(pieces) == 1  # the first chunk still arrived
+
+
+def fake_sdk_client(usage: SimpleNamespace) -> SimpleNamespace:
+    """Stands in for anthropic.Anthropic: messages.stream(...) "sends" two pieces of text."""
+    final = SimpleNamespace(usage=usage, stop_reason="end_turn")
+
+    @contextmanager
+    def stream(**kwargs):
+        yield SimpleNamespace(text_stream=iter(["Hi", "!"]), get_final_message=lambda: final)
+
+    return SimpleNamespace(messages=SimpleNamespace(stream=stream), base_url="http://fake")
+
+
+def test_sdk_input_tokens_include_the_cache():
+    # What Ollama really sent in Task 3: input 1, the rest read from the cache.
+    usage = SimpleNamespace(input_tokens=1, output_tokens=19,
+                            cache_read_input_tokens=33, cache_creation_input_tokens=None)
+    stats = StreamStats()
+    assert "".join(stream_with_sdk(fake_sdk_client(usage), HI, stats=stats)) == "Hi!"
+    assert (stats.input_tokens, stats.output_tokens) == (34, 19)  # 1 + 33 + 0: the whole prompt
 
 
 if __name__ == "__main__":

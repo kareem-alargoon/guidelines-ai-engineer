@@ -6,11 +6,13 @@ The provider is picked from environment variables, like MAIL_MAILER or DB_CONNEC
 import os
 import time
 from abc import ABC, abstractmethod
+from collections.abc import Iterator
 
 import anthropic
 import httpx
 
 from llm_client import TIMEOUT_SECONDS, ChatResult, LLMError, chat as ollama_chat
+from streaming import StreamStats, stream_ollama_native, stream_with_sdk
 
 
 class UnsupportedParameterError(LLMError):
@@ -21,6 +23,8 @@ class LLMProvider(ABC):
     """The contract every provider follows. Only the parameters all providers share."""
 
     name: str  # each provider sets it, e.g. "ollama"
+    # The num_ctx this provider sends. None = the server decides the window (Task 4: chat_cli reads it).
+    context_size: int | None = None
 
     @abstractmethod
     def chat(
@@ -34,19 +38,35 @@ class LLMProvider(ABC):
     ) -> ChatResult:
         """Send the messages and return the answer in the same ChatResult shape for every provider."""
 
+    @abstractmethod
+    def stream(
+        self,
+        messages: list[dict[str, str]],
+        *,
+        max_tokens: int | None = None,
+        stats: StreamStats | None = None,
+    ) -> Iterator[str]:
+        """Yield the answer piece by piece as it is written (Step 04, Task 4).
+
+        stats, if given, is filled when the stream ends. Errors are raised as LLMError.
+        """
+
 
 def split_system(messages: list[dict[str, str]]) -> tuple[str | None, list[dict[str, str]]]:
-    """Take a leading {"role": "system"} message out of the list. Pure: no network.
+    """Take the leading {"role": "system"} messages out of the list. Pure: no network.
 
     Callers keep sending Step 03-shaped messages (system first) to every provider;
     the Messages API wants the system prompt as its own system=... parameter instead.
+    Several system messages in a row at the start (chat_cli's prompt + its /summarize summary)
+    are joined with a blank line, like Ollama's native API does (Task 4).
     Returns (system text or None, the other messages). The input list is not changed.
     """
-    system = None
-    rest = messages
-    if messages and messages[0].get("role") == "system":
-        system = messages[0]["content"]
-        rest = messages[1:]  # a new list: the caller's list (their chat history) stays as it is
+    count = 0
+    while count < len(messages) and messages[count].get("role") == "system":
+        count += 1  # how many system messages the list starts with
+
+    system = "\n\n".join(m["content"] for m in messages[:count]) if count else None
+    rest = messages[count:]  # a new list: the caller's list (their chat history) stays as it is
 
     # A system message later in the list has no place in the Messages API: fail before sending.
     for message in rest:
@@ -142,6 +162,17 @@ class OllamaProvider(LLMProvider):
             context_size=self.context_size,
         )
 
+    def stream(
+        self,
+        messages: list[dict[str, str]],
+        *,
+        max_tokens: int | None = None,
+        stats: StreamStats | None = None,
+    ) -> Iterator[str]:
+        # /api/chat takes the system message inside the list, so messages go as they are.
+        return stream_ollama_native(messages, self.model, stats,
+                                    max_tokens=max_tokens, context_size=self.context_size)
+
 
 class OpenAICompatibleProvider(LLMProvider):
     """Any server that speaks the OpenAI Chat Completions API (here: Ollama's /v1).
@@ -200,6 +231,17 @@ class OpenAICompatibleProvider(LLMProvider):
             raise LLMError(f"{self.name} returned HTTP {response.status_code}: {response.text}")
 
         return parse_openai_response(response.json(), duration)
+
+    def stream(
+        self,
+        messages: list[dict[str, str]],
+        *,
+        max_tokens: int | None = None,
+        stats: StreamStats | None = None,
+    ) -> Iterator[str]:
+        raise UnsupportedParameterError(
+            f"{self.name} has no streaming yet. Use LLM_PROVIDER=ollama or LLM_PROVIDER=anthropic."
+        )
 
 
 class AnthropicProvider(LLMProvider):
@@ -280,13 +322,34 @@ class AnthropicProvider(LLMProvider):
         duration = time.perf_counter() - start
         return parse_anthropic_message(message, duration)
 
+    def stream(
+        self,
+        messages: list[dict[str, str]],
+        *,
+        max_tokens: int | None = None,
+        stats: StreamStats | None = None,
+    ) -> Iterator[str]:
+        # Same as chat(): the system message leaves the list and goes as system=...
+        system, rest = split_system(messages)
+        return stream_with_sdk(
+            self.client,  # the one client from __init__: its connection is reused every turn
+            rest,
+            self.model,
+            self.default_max_tokens if max_tokens is None else max_tokens,
+            system,
+            stats,
+        )
+
 
 DEFAULT_MODEL = "qwen2.5:3b"
 SUPPORTED_PROVIDERS = ("ollama", "openai_compat", "anthropic")
 
 
-def get_provider() -> LLMProvider:
+def get_provider(context_size: int | None = None) -> LLMProvider:
     """Build the provider chosen by env vars, like Laravel's DB_CONNECTION / MAIL_MAILER.
+
+    context_size: the app's num_ctx (e.g. chat_cli's 512). Only Ollama's native API can set it;
+    the other providers use the server's own window (Ollama's default, or Claude's), so it's ignored there.
 
     LLM_PROVIDER  ollama (default) | openai_compat | anthropic
     LLM_MODEL     model name (default qwen2.5:3b)
@@ -301,7 +364,7 @@ def get_provider() -> LLMProvider:
 
     if provider == "ollama":
         # The URL comes from OLLAMA_URL in llm_client (default http://127.0.0.1:11434).
-        return OllamaProvider(model)
+        return OllamaProvider(model, context_size)
 
     if provider == "openai_compat":
         base_url = os.environ.get("LLM_BASE_URL")

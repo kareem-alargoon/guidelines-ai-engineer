@@ -395,3 +395,73 @@ message_delta usage: {'input_tokens': 1, 'cache_read_input_tokens': 37, 'output_
 - **الـ parsing في Python:** الـ SSE محتاج سطرين لكل event وفلتر على النوع، والـ SDK بيعمل كمان objects (Pydantic) لكل event. بس ده microseconds لكل event، ومش باين جنب الـ ~37 ms لكل token.
 - **الـ prompt نفسه مختلف شوية:** الـ native بيستخدم الـ Modelfile زي ما هو، و `/v1/messages` بيحوّل الرسايل للـ template. فعدد الـ tokens وحالة الـ cache ممكن يختلفوا (`input_tokens` 1 + 37 cached مقابل 38).
 - **الضوضاء:** 5 runs بس، والـ CPU شغّال عليه حاجات تانية، والردود أطوالها مختلفة. عشان كده بنقارن المتوسطات، ونقسم الوقت الكلي على عدد الـ tokens.
+
+---
+
+## Task 4 — Streaming chat CLI على أي provider
+
+> **الكود:** `chat_cli.py` و `test_trim.py` (اتنسخوا من Step 02، و `token_counter.py` مش محتاجينه). و `providers.py`: `LLMProvider.stream()` (abstract)، و `context_size` على الـ base class، و `get_provider(context_size=None)`، و `split_system` بقت تلزق رسايل الـ system اللي في الأول. و `streaming.py`: `stream_ollama_native` بياخد `max_tokens` و `context_size`، و `httpx.TransportError` ← `LLMError`، و `stream_with_sdk` بيجمع الـ cache في `input_tokens`. وفيه `experiments/provider_stream.py`. والـ tests: `test_streaming.py` **16**، و `test_providers.py` **34**، و `test_chat_cli.py` **4**، و `test_trim.py` عدّى، وكلهم من غير network.
+
+### 1. `provider.stream()` على الاتنين (`experiments/provider_stream.py`)
+system prompt بيقول "ابدأ كل رد بـ `Arr!`"، و `max_tokens=80`:
+
+| `LLM_PROVIDER` | بدأ بـ `Arr!` | TTFT | الكلي | in | out | stop |
+|---|:---:|:---:|:---:|:---:|:---:|:---:|
+| `ollama` (`/api/chat`) | ✅ | 1.91 ث | 3.21 ث | 35 | 38 | `stop` |
+| `anthropic` (SDK ← `/v1/messages`) | ✅ | 0.08 ث | 1.63 ث | **1** | 41 | `end_turn` |
+
+- **الـ system prompt وصل للاتنين:** في `ollama` جوه الـ list، وفي `anthropic` كـ `system=...` عن طريق `split_system`.
+- **`in: 1` في `anthropic`:** الـ SDK بيحط في `usage.input_tokens` الجزء الجديد بس، والباقي (33) في `cache_read_input_tokens` (نفس اللي شفناه في Task 3). ولأن الـ CLI بيحسب "استخدمت قد إيه من الـ context" من الرقم ده، `stream_with_sdk` بقى بيجمع `input + cache_read + cache_creation`، وده اللي docs Anthropic بتسميه total input. بعدها `in` بقى **34** في الاتنين لنفس الرسالة. ⚠️ في Task 8 (التكلفة) هنحتاجهم منفصلين، لأن الـ cache read أرخص.
+- **الـ TTFT بتاع `ollama` (~1.9 ث) في أول رسالة:** ده reload للموديل، مش الـ streaming. `/api/chat` بـ `num_ctx` مختلف عن آخر تحميل بيعيد تحميل الموديل (Step 03: ~1.6–1.9 ث). والرسايل اللي بعدها كانت 0.25–0.29 ث.
+
+### 2. الـ CLI بالـ streaming (نفس الكود، provider مختلف)
+نفس الرسايل على الاتنين:
+
+| | `ollama` | `anthropic` |
+|---|---|---|
+| السطر بعد `Hi, my name is Kareem` | `[ttft 1.93 s \| in: 34 / 512 tokens (7%) \| out: 19 tokens \| 2.56 s \| stop: stop]` | `[ttft 2.03 s \| in: 34 tokens \| out: 19 tokens \| 2.64 s \| stop: end_turn]` |
+| الـ window | 512، لأن `OllamaProvider` بيبعت `num_ctx` | الـ server بيحددها، فمفيش `/ N` ولا نسبة |
+| رد اتقطع بـ `max_tokens=150` | `stop: length` | `stop: max_tokens` |
+
+- الرد بيظهر حتة حتة (`end=""` و `flush=True`)، وبعد ما يخلص `"".join(pieces)` بيتضاف للتاريخ.
+- **الـ context size لسه شغّال:** على `ollama` الـ `in` طلع 8% ← 19% ← 52% ← **84%**، وطلع `⚠️ context is almost full`. ده بعد 4 أسئلة، وكل رد كان 150 token.
+- **`stop_reason` مش موحّد:** `stop`/`length` من Ollama native، و `end_turn`/`max_tokens` من الـ Messages API. السطر بيطبع اللي الـ provider رجّعه زي ما هو. ولو حاجة في الكود هتعتمد عليه (زي retry لما الرد يتقطع)، لازم نعمل mapping.
+
+### 3. Ctrl+C في نص الرد (قرار تصميم C)
+
+| | `ollama` | `anthropic` |
+|---|---|---|
+| اللي اتحفظ | `1. Python is a high-level ... easy and simple.\n2. It's used for [stopped by the user]` | `Sure, here are 10 sentences about Python:\n\n1. Python [stopped by the user]` |
+| `Say it again in 2 sentences.` | جملتين، **الأولى نفس الجملة اللي في الجزء المقطوع بالحرف** | جملتين عن Python |
+| قلّد `[stopped...]`؟ | لأ | لأ |
+
+- `except KeyboardInterrupt` **جوه** الـ loop، قبل الـ `try` الكبير اللي بيقفل البرنامج. فـ Ctrl+C في نص الرد بيوقف الرد ده بس، و Ctrl+C عند الـ prompt لسه بيخرج.
+- الخروج من الـ `for` بيقفل الـ `with httpx.stream(...)` (أو الـ stream بتاع الـ SDK)، فالـ connection بتتقفل و Ollama بيبطّل يكتب.
+- لو Ctrl+C اتداس **قبل** أول حتة، `stopped_reply` بترجع `None` والسؤال بيتشال، عشان مايبقاش في التاريخ سؤال مالوش رد.
+
+### 4. الـ provider وقع في النص (قرار تصميم A)
+`Write 10 sentences about Laravel.` وبعد 3 جمل اتعمل **Quit Ollama**:
+```
+4.
+The connection to http://127.0.0.1:11434 dropped in the middle of the reply. Is the Ollama app still running?
+[the question is removed from the history: send it again]
+```
+و `/history` مافيهوش السؤال. ولما Ollama رجع، `Hi` اترد عليه عادي (TTFT 2.48 ث، لأنه كان بيحمّل الموديل).
+
+- **🐞 الـ bug اللي اتصلّح:** وقوع الـ server في **نص** الـ stream مش `httpx.ConnectError`، ده `httpx.ReadError` (`[WinError 10054] An existing connection was forcibly closed by the remote host`). الكود بتاع Task 3 ماكانش بيمسكه، فكان هيطلع traceback ويقفل الـ CLI. اتأكدنا بـ fake server بيبعت chunk وبعدين يقفل الـ socket. الحل في `stream_ollama_native` و `stream_messages_sse`: `except httpx.TransportError` (الأب بتاع `ReadError` و `RemoteProtocolError` وغيرهم)، **بعد** `ConnectError` و `TimeoutException` عشان دول يفضلوا ليهم رسايلهم. والـ SDK بيحوّلها لوحده لـ `APIConnectionError`، فاللي اتغيّر هناك الرسالة بس: `ttft` بيقول لو الرد كان بدأ ولا لأ.
+
+### 5. `/summarize` و `/trim` لسه شغّالين
+- **`ollama`:** `9 messages → 4` (`summary call: in 538 tokens`، بـ `SUMMARY_CONTEXT_SIZE=2048`)، والملخص `The user is Kareem, a Laravel developer...`، ورد `What is my name and what is my job?` كان `Your name is Kareem ... Laravel developer` ✅. وبعدها `/trim 2` خلّى الـ system + الملخص + آخر سؤال ورد.
+- **🐞 `anthropic` بعد `/summarize`:** `A system message is only allowed as the first message.` السبب إن الملخص **رسالة system تانية** في الأول، و `split_system` (Task 2) كانت بتاخد الأولى بس. Ollama native بيلزق الاتنين (Step 02)، والـ Messages API عايز `system` واحدة. **الحل:** `split_system` بقت تاخد كل رسايل الـ system اللي في الأول ورا بعض وتلزقهم بـ `"\n\n"`. ورسالة system **بعد** user أو assistant لسه `LLMError` (الـ test القديم لسه عادّي، وفيه test جديد لحالة الملخص). بعد الحل `/summarize` اشتغل على `anthropic` من غير تغيير في الـ CLI.
+- **⚠️ جودة الملخص (مش bug في Task 4):** في run على `anthropic` الملخص طلع `user: Kareem is a Laravel developer.`، والموديل جاوب "you didn't provide your name". ده نفس اللي اتكتب في Step 02 (`SUMMARY_PROMPT`: الـ 3B مش دايماً بيكتب `The user's name is ...`). وفي run تانية طلع `User's name is Kareem. User is a Laravel developer.` يعني الموضوع عشوائي من الموديل، مش من الـ provider.
+- **⚠️ حد معروف:** `/summarize` لسه بيكلّم `llm_client.chat` على Ollama على طول (`context_size=2048` و `temperature=0`)، مش `provider.chat`. على Ollama ده شغّال في المودين، بس مع Claude حقيقي لازم يعدّي على الـ provider. ووقتها `AnthropicProvider` هيرفض `temperature` (Claude 4.7+)، و `context_size` مالهاش معنى هناك.
+
+### 📋 إجابات أسئلة Task 4 (للـ PR)
+
+**قرار التصميم: الجزء اللي اتكتب قبل Ctrl+C يتحفظ في التاريخ ولا لأ؟**
+**بيتحفظ، ومعاه علامة** (`" [stopped by the user]"`). الـ 3 اختيارات اللي اتقارنوا:
+- **A. نشيل السؤال والجزء:** التاريخ نضيف. بس اليوزر غالباً بيوقّف عشان الرد طويل أو رايح في اتجاه غلط، والسؤال الجاي بيبني عليه (`shorter please`). ولو الموديل مش شايف حاجة، مش هيعرف يقصّر **إيه**.
+- **B. نحفظ الجزء زي ما هو:** الموديل في الـ turn الجاي بيشوف إنه قال جملة مقطوعة (`2. It's used for`) من غير ما يعرف ليه. وممكن يفتكر إنه هو اللي غلط، أو يكمّلها.
+- **C. نحفظ الجزء + علامة (اخترناه):** الموديل بيشوف قال إيه بالظبط **و** إن اليوزر هو اللي وقّفه. وفي التجربة: على `ollama`، `Say it again in 2 sentences.` بدأ بنفس جملة الجزء المقطوع، يعني استخدمه. وماقلّدش العلامة في ردوده الجاية (على الاتنين).
+- **التمن:** الجزء بياكل tokens من الـ window (على `ollama` الـ `in` كان 81 / 512 بعده). والموديلات الصغيرة ممكن تقلّد العلامة، فده يتراقب.
+- **وقوع الـ provider قرار تاني (A):** هنا الرد اتقطع غصب عننا، ومش اختيار اليوزر. فالسؤال بيتشال والجزء ماينحفظش، واليوزر يبعت السؤال تاني. الشرح 02 جزء 2.5 بيقول تحفظ الجزء وتعمل request يكمّل منه (على Claude 4.6+ بـ user message، لأن الـ prefill مبقاش مسموح). ده مفيد لما الرد طويل وغالي، بس في chat CLI إعادة السؤال أبسط وأوضح.
