@@ -254,3 +254,144 @@
 7. **`stop_reason: "refusal"`** (ومعاها `stop_details`، الشرح 02 جزء 1.1): Ollama مابيرجّعهاش، فماشفناش إزاي `ChatResult` بيبان مع رفض حقيقي.
 8. **الجودة والسلوك:** الموديل `qwen2.5:3b` مش Claude. يعني الإجابات، والالتزام بالـ system prompt، والـ structured outputs (Task 5) كلها هتختلف.
 9. **السرعة والـ connection pool:** على Ollama الـ connection local ومن غير TLS، ففايدة الـ client الواحد (الـ handshake مرة واحدة) مش هتبان غير على `api.anthropic.com`.
+
+---
+
+## Task 3 — Streaming بـ 3 طرق، وقياس الـ TTFT
+
+> **الكود:** `streaming.py` (`StreamStats`، و `parse_sse_lines`، و `parse_ndjson_lines`، و `stream_ollama_native`، و `stream_messages_sse`، و `stream_with_sdk`، و `print_sse_usages` لسؤال الـ PR)، و `test_streaming.py` (**12 tests passed**، من غير network: 10 للـ parsers على سطور شكلها زي الـ docs، و 2 لـ `stream_messages_sse` بـ fake `httpx.stream`)، وتجربتين: `experiments/raw_stream.py` و `experiments/ttft.py` (النتايج في `experiments/results/ttft.json`). والمكتبات: `anthropic` 2.20.0 و httpx 0.29.0.
+
+### 1. الـ bytes الخام على الـ connection (`experiments/raw_stream.py`)
+
+نفس الرسالة (`"Say hi"`) على الـ 2 endpoints، بـ `httpx.stream` و `iter_lines()`، وكل سطر مطبوع بـ `repr`:
+
+**NDJSON (`/api/chat`، `num_predict: 5`):** 6 سطور، كل سطر JSON كامل:
+```
+{"model":"qwen2.5:3b","created_at":"...","message":{"role":"assistant","content":"Hi"},"done":false}
+... (" there"، و "!"، و " How"، و " can")
+{"model":"qwen2.5:3b",...,"message":{"role":"assistant","content":""},"done":true,"done_reason":"length",
+ "total_duration":1948433000,"load_duration":1582460600,"prompt_eval_count":31,"prompt_eval_cached_count":0,
+ "prompt_eval_duration":203460000,"eval_count":5,"eval_duration":159923000}
+```
+- النص في `message.content`، و **الأرقام في آخر سطر بس** (`done: true`)، والـ `content` بتاعه فاضي.
+- التشغيلة دي كانت **cold**: `load_duration` = 1.58 ث، و `prompt_eval_cached_count` = 0.
+
+**SSE (`/v1/messages`، `max_tokens: 20`):** كل event عبارة عن سطر `event: <type>`، وبعده `data: <json>` (والـ JSON فيه نفس `type`)، وبعدهم **سطر فاضي** `''`. والترتيب نفس الشرح 02 جزء 2.2:
+`message_start` ← `content_block_start` ← 10 × `content_block_delta` (`text_delta`) ← `content_block_stop` ← `message_delta` ← `message_stop`.
+- **مفيش `ping`** خالص من Ollama (Claude بيبعته، الشرح 02 جزء 2.4). عشان كده الـ tests بتعمل سطور `ping` بإيدها.
+- **مفيش `error` event** كمان (الشرح 05: Ollama compat مش بيبعته). فالـ test بتاعه بـ fake server.
+
+### 2. cold مقابل warm (`stream_ollama_native`، نفس السؤال مرتين ورا بعض)
+
+السؤال `"Write 3 short sentences about the Nile."`:
+
+| التشغيلة | `ttft_seconds` | `total_seconds` | `output_tokens` |
+|---|:---:|:---:|:---:|
+| 1 (الموديل اتشال بعد 5 دقايق من غير requests) | **1.92** | 5.06 | 87 |
+| 2 (ورا الأولى على طول) | **0.17** | 3.07 | 82 |
+
+- الفرق (~1.75 ث) هو تحميل الموديل من الـ disk، قريب من الـ 1.81 ث cold في Step 03 Task 3. عشان كده `ttft.py` بيعمل `load_model()` الأول.
+- **ليه الـ warm 0.17 مش 0.08 زي Step 03؟** الـ 0.08 كانت `prompt_eval_duration` من أرقام Ollama نفسه، يعني قراية الـ prompt بس. إنما الـ 0.17 مقاسة **من بره** (`perf_counter` قبل الـ request لحد أول حتة نص)، ففيها كمان أول token decode، والـ HTTP، وعمل الـ `httpx` client (جزء 5). وده الـ TTFT اللي اليوزر بيحسّه.
+
+### 3. الـ `usage` في `message_start` مقابل `message_delta` (سؤال الـ PR الأول)
+
+`print_sse_usages`، نفس السؤال، تشغيلتين:
+```
+message_start usage: {'input_tokens': 10, 'output_tokens': 0}
+message_delta usage: {'input_tokens': 1, 'cache_read_input_tokens': 37, 'output_tokens': 81}
+message_start usage: {'input_tokens': 10, 'output_tokens': 0}
+message_delta usage: {'input_tokens': 1, 'cache_read_input_tokens': 37, 'output_tokens': 104}
+```
+
+| المكان | `input_tokens` | `cache_read_input_tokens` | الإجمالي |
+|---|:---:|:---:|:---:|
+| `message_start` | 10 | — | 10 |
+| `message_delta` | 1 | 37 | **38** |
+| `/api/chat` (`prompt_eval_count`، نفس السؤال) | 38 | — | **38** |
+
+- و `"Say hi"` (جزء 1) كان `message_start` فيه `input_tokens: 2`، و `message_delta` فيه `input_tokens: 1` و `cache_read_input_tokens: 30` (الإجمالي 31 = `prompt_eval_count` في الـ NDJSON).
+
+### 4. الـ 3 طرق مرة واحدة (`uv run python streaming.py`)
+
+| الطريقة | TTFT | الوقت الكلي | `input_tokens` | `output_tokens` | `stop_reason` |
+|---|:---:|:---:|:---:|:---:|---|
+| 1. native (NDJSON) | 0.27 | 2.60 | 38 | 66 | `stop` |
+| 2. SSE بإيدنا | 0.23 | 3.34 | 1 | 86 | `end_turn` |
+| 3. SDK | 0.07 | 2.60 | 1 | 72 | `end_turn` |
+
+- **الـ SDK بياخد الـ input من آخر event:** `input_tokens = 1` زي الـ SSE بتاعنا، مش 10 بتاعة `message_start`. يعني الـ SDK بيعمل اللي إحنا عملناه: `message_delta` يكتب على `message_start`.
+- ⚠️ `input_tokens` في الـ SSE والـ SDK بالمعنى بتاع Anthropic (الجزء اللي **مش** من الـ cache)، فهو مش حجم الـ prompt. Task 8 هتضيف `cached_input_tokens`.
+- **`stop_reason`** بأسماء مختلفة لنفس الحدث (`stop` في native، و `end_turn` في الـ Messages API)، زي Task 2.
+
+### 5. تجربة الـ TTFT (`experiments/ttft.py`)
+
+**الإعداد:** `"Write about 300 words about the history of the Nile."`، و `load_model()` الأول (warm)، ومفيش request بيبعت `keep_alive` (كلهم على الـ default بتاع Ollama، 5 دقايق، وكل request بيجدده). 5 runs لكل طريقة، ورا بعض. الـ non-streaming عن طريق `llm_client.chat` (الـ TTFT = الوقت الكلي، لأن أول كلمة مش بتوصل قبل الرد كله). و `max_tokens` = 512 في الـ SSE والـ SDK، ومفيش حد في الـ native و `chat`. الجهاز: الـ personal desktop (CPU).
+
+**كل الـ runs:**
+
+| الطريقة | run 1 | run 2 | run 3 | run 4 | run 5 |
+|---|---|---|---|---|---|
+| `non_streaming` (ttft = total) | 21.64 ث / 566 | 15.87 / 427 | 16.56 / 450 | 16.66 / 450 | 16.01 / 432 |
+| `ollama_native` ttft / total / tokens | 0.24 / 17.71 / 468 | 0.17 / 16.14 / 429 | 0.19 / 17.55 / 472 | 0.25 / 14.24 / 380 | 0.15 / 16.01 / 426 |
+| `messages_sse` | 0.19 / 15.11 / 406 | 0.17 / 14.67 / 398 | 0.19 / 14.58 / 397 | 0.20 / 16.42 / 431 | 0.20 / 15.14 / 406 |
+| `sdk` | 0.12 / 12.23 / 331 | 0.05 / 15.54 / 421 | 0.05 / 13.87 / 380 | 0.05 / 18.11 / 492 | 0.05 / 17.44 / 473 |
+
+**المتوسطات:**
+
+| الطريقة | TTFT (ث) | الوقت الكلي (ث) | output tokens | ms لكل token (الكلي ÷ tokens) |
+|---|:---:|:---:|:---:|:---:|
+| `non_streaming` | **17.35** | 17.35 | 465 | 37.3 |
+| `ollama_native` | **0.20** | 16.33 | 435 | 37.5 |
+| `messages_sse` | **0.19** | 15.18 | 408 | 37.2 |
+| `sdk` | **0.07** | 15.44 | 419 | 36.9 |
+
+**القراءة:**
+- **الـ TTFT:** من 17.35 ث لـ 0.07–0.20 ث، يعني اليوزر بيشوف أول كلمة أسرع بـ **~87 مرة** (native و SSE) و **~250 مرة** (SDK).
+- **الوقت الكلي ماتغيّرش:** الفرق في الوقت الكلي بين الطرق جاي من **طول الرد** (331 لـ 566 token)، مش من الـ streaming. لما تقسم على عدد الـ tokens، الـ 4 طرق ~37 ms لكل token (~27 token/s). وده نفس كلام الكورس: الـ streaming مش بيسرّع الرد، بيخلّي أول حتة تبان بدري.
+- **run 1 في الـ non-streaming (21.64 ث)** مش cold: الرد كان أطول (566 token)، و 21.64 ÷ 566 = 38 ms، زي الباقي.
+- **الـ SDK run 1 (0.12) أبطأ من باقي الـ SDK runs (0.05):** أول request بيفتح الـ connection، والـ runs اللي بعده بتعيد استخدامها من الـ pool بتاع الـ client (الـ client متعمل مرة واحدة فوق في السكريبت).
+
+**ليه الـ SDK أسرع بـ ~0.13 ث في الـ TTFT؟** قاس المساعد على نفس الجهاز (`httpx` 0.29.0، على `/api/version`):
+
+| العملية | الوقت |
+|---|:---:|
+| `httpx.Client()` جديد (من غير أي request) | ~0.10–0.12 ث |
+| `httpx.get(...)` (بيعمل client جديد كل مرة) | ~0.11–0.12 ث |
+| `client.get(...)` بـ client واحد بيتعاد استخدامه | ~0.001–0.004 ث |
+
+- `httpx.stream(...)` و `httpx.post(...)` (الـ functions اللي على مستوى الـ module) بيعملوا **`httpx.Client` جديد مع كل request**، وعمل الـ client لوحده بياخد ~0.1 ث (غالباً تجهيز الـ SSL context، حتى لو الـ URL `http`). وده بيتحسب جوه الـ TTFT، لأن `start` بيتسجّل قبله.
+- الـ SDK بيعمل client **مرة واحدة** في `anthropic.Anthropic(...)`، وكل الـ requests بتعيد استخدامه وبتعيد استخدام الـ connection.
+- 0.20 − 0.07 ≈ 0.13 ث ≈ تمن الـ client الجديد. يعني الفرق **مش** في الـ NDJSON مقابل الـ SSE (native و SSE تقريباً زي بعض: 0.20 و 0.19)، الفرق في **الـ client**.
+- 💡 **الحل:** `httpx.Client` واحد على مستوى الـ provider، زي ما الـ SDK بيعمل، و `client.stream(...)` بدل `httpx.stream(...)`. ده مكانه لما الـ providers ياخدوا `stream()` في Task 4.
+
+---
+
+### 📋 إجابات أسئلة Task 3 (للـ PR)
+
+**1. في الـ SSE من Ollama، الـ `usage` في `message_start` فيه أرقام حقيقية؟**
+**لأ.** `message_start` طلّع `input_tokens: 10` لـ `"Write 3 short sentences about the Nile."` و `2` لـ `"Say hi"`، و `output_tokens: 0`. أما `message_delta` فطلّع `input_tokens: 1` + `cache_read_input_tokens: 37` = **38**، وده بالظبط `prompt_eval_count` بتاع `/api/chat` لنفس السؤال (جزء 3). الرقم في `message_start` بيطلع **قبل** ما الموديل يقرا الـ prompt، وقريب من عدد كلام رسالة اليوزر بس (من غير الـ chat template ولا الـ system prompt الـ default بتاع الـ Modelfile). يعني شكله **تقدير**، والـ output ده مابيقولش Ollama بيحسبه إزاي بالظبط. والرقم الحقيقي بييجي في الآخر بس.
+
+**ده بيقولك إيه عن إنك تعتمد على مكان واحد للـ tokens؟**
+- **على Claude** الـ docs بتوري الأرقام الحقيقية في `message_start` (`input_tokens: 25`)، و `message_delta` فيه `output_tokens` بس (الشرح 02 جزء 2.4). **وعلى Ollama** الحقيقي في `message_delta`. يعني نفس الـ API، والـ server هو اللي بيقرر الرقم الحقيقي فين.
+- لو كودك بيقرا `message_start` بس، هيحسب على Ollama 10 بدل 38. ولو بيقرا `message_delta` بس، ممكن مايلاقيش `input_tokens` خالص على Claude.
+- **الحل اللي في `stream_messages_sse`:** اقرا الاتنين، والأحدث يكسب: `input_tokens` من `message_start`، و `message_delta` يكتب عليه **لو** فيه رقم (`usage.get("input_tokens", input_tokens)`). و `output_tokens` من آخر `message_delta` (تراكمي، الشرح 02 جزء 2.2). والـ SDK بيعمل نفس الحاجة (جزء 4: `input_tokens = 1` مش 10).
+- واختبر على **ردود حقيقية** من كل server، مش على صفحة الـ docs بس. وده نفس درس Task 1 (`stop_sequence` ناقص، و `cache_read_input_tokens` زيادة).
+
+**2. الـ streaming قلّل الـ TTFT قد إيه؟ والوقت الكلي اتغيّر؟**
+
+| | non-streaming | streaming | النسبة |
+|---|:---:|:---:|:---:|
+| الكورس (Haiku، 500 token) | 4.19 ث | 0.49 ث | ~8.6× |
+| إحنا (`qwen2.5:3b` على CPU، ~440 token) | 17.35 ث | 0.07–0.20 ث | ~87–250× |
+| Step 03 Task 3 (warm) | — | 0.08 ث (`prompt_eval_duration` بس) | — |
+
+- **الـ TTFT قلّ من 17.35 ث لـ 0.07–0.20 ث.** والنسبة عندنا أكبر بكتير من الكورس لسببين: (1) **الـ generation عندنا أبطأ** (~27 token/s على الـ CPU، و Haiku في الكورس ~120 token/s)، فاستنّي الرد كله بيوجع أكتر. و (2) **مفيش network:** الـ server على نفس الجهاز، فالـ TTFT بتاعنا = تجهيز + قراية الـ prompt + أول token، من غير الـ round trip للـ cloud ولا الـ queue اللي في الـ 0.49 بتاعة الكورس.
+- **الوقت الكلي ماتغيّرش:** ~37 ms لكل token في الـ 4 طرق، والفرق في المتوسطات جاي من طول الردود. نفس كلام الكورس بالظبط (4.19 مقابل 4.27): الـ streaming بيغيّر **إمتى اليوزر يشوف أول حاجة**، مش **إمتى الرد يخلص**.
+- **مقارنة بـ Step 03 (0.08 ث):** الـ SDK (0.07، و 0.05 بعد أول run) قريب منها. أما native و SSE (0.20) فأكتر، لأن فيهم ~0.1 ث عمل `httpx.Client` جديد مع كل request، و الـ 0.08 بتاعة Step 03 كانت رقم Ollama نفسه، من غير الـ HTTP ولا Python.
+
+**3. ليه ممكن الـ 3 طرق streaming يختلفوا؟**
+- **الـ client والـ connection (السبب اللي شفناه هنا):** `httpx.stream()` بيعمل client جديد وconnection جديدة مع كل request (~0.1 ث)، والـ SDK بيعيد استخدام client واحد وconnection مفتوحة (جزء 5). وده الفرق الأكبر: 0.20 مقابل 0.07.
+- **الـ endpoint والـ format:** `/api/chat` (NDJSON) و `/v1/messages` (SSE) بيعدّوا على كود مختلف جوه Ollama (الـ compatibility layer بيحوّل الـ request والـ response). بس الفرق ده عندنا صغير جداً (0.20 مقابل 0.19).
+- **الـ parsing في Python:** الـ SSE محتاج سطرين لكل event وفلتر على النوع، والـ SDK بيعمل كمان objects (Pydantic) لكل event. بس ده microseconds لكل event، ومش باين جنب الـ ~37 ms لكل token.
+- **الـ prompt نفسه مختلف شوية:** الـ native بيستخدم الـ Modelfile زي ما هو، و `/v1/messages` بيحوّل الرسايل للـ template. فعدد الـ tokens وحالة الـ cache ممكن يختلفوا (`input_tokens` 1 + 37 cached مقابل 38).
+- **الضوضاء:** 5 runs بس، والـ CPU شغّال عليه حاجات تانية، والردود أطوالها مختلفة. عشان كده بنقارن المتوسطات، ونقسم الوقت الكلي على عدد الـ tokens.

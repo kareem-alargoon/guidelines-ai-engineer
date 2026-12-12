@@ -1,0 +1,138 @@
+{
+  "date": "2026-12-12T13:58:49",
+  "model": "qwen2.5:3b",
+  "prompt": "Write about 300 words about the history of the Nile.",
+  "runs_per_way": 5,
+  "averages": {
+    "non_streaming": {
+      "ttft": 17.347,
+      "total": 17.347,
+      "output_tokens": 465.0
+    },
+    "ollama_native": {
+      "ttft": 0.201,
+      "total": 16.328,
+      "output_tokens": 435.0
+    },
+    "messages_sse": {
+      "ttft": 0.189,
+      "total": 15.183,
+      "output_tokens": 407.6
+    },
+    "sdk": {
+      "ttft": 0.066,
+      "total": 15.438,
+      "output_tokens": 419.4
+    }
+  },
+  "runs": {
+    "non_streaming": [
+      {
+        "ttft": 21.64238390000537,
+        "total": 21.64238390000537,
+        "output_tokens": 566
+      },
+      {
+        "ttft": 15.867569500012905,
+        "total": 15.867569500012905,
+        "output_tokens": 427
+      },
+      {
+        "ttft": 16.55840109998826,
+        "total": 16.55840109998826,
+        "output_tokens": 450
+      },
+      {
+        "ttft": 16.658073099999456,
+        "total": 16.658073099999456,
+        "output_tokens": 450
+      },
+      {
+        "ttft": 16.010557499990682,
+        "total": 16.010557499990682,
+        "output_tokens": 432
+      }
+    ],
+    "ollama_native": [
+      {
+        "ttft": 0.2420808000024408,
+        "total": 17.705861900001764,
+        "output_tokens": 468
+      },
+      {
+        "ttft": 0.16916849999688566,
+        "total": 16.143463499989593,
+        "output_tokens": 429
+      },
+      {
+        "ttft": 0.19454169999517035,
+        "total": 17.549426600002334,
+        "output_tokens": 472
+      },
+      {
+        "ttft": 0.24551100000098813,
+        "total": 14.236069799997495,
+        "output_tokens": 380
+      },
+      {
+        "ttft": 0.15242399999988265,
+        "total": 16.005204500004766,
+        "output_tokens": 426
+      }
+    ],
+    "messages_sse": [
+      {
+        "ttft": 0.18596470000920817,
+        "total": 15.105730299997958,
+        "output_tokens": 406
+      },
+      {
+        "ttft": 0.16868950000207406,
+        "total": 14.672451200007345,
+        "output_tokens": 398
+      },
+      {
+        "ttft": 0.19120609998935834,
+        "total": 14.579655299996375,
+        "output_tokens": 397
+      },
+      {
+        "ttft": 0.1997620000038296,
+        "total": 16.419456600007834,
+        "output_tokens": 431
+      },
+      {
+        "ttft": 0.20084769999084529,
+        "total": 15.136153499988723,
+        "output_tokens": 406
+      }
+    ],
+    "sdk": [
+      {
+        "ttft": 0.11996380001073703,
+        "total": 12.229235500009963,
+        "output_tokens": 331
+      },
+      {
+        "ttft": 0.05081939999945462,
+        "total": 15.535567799990531,
+        "output_tokens": 421
+      },
+      {
+        "ttft": 0.05415119999088347,
+        "total": 13.873727999991388,
+        "output_tokens": 380
+      },
+      {
+        "ttft": 0.04907729999104049,
+        "total": 18.108697199990274,
+        "output_tokens": 492
+      },
+      {
+        "ttft": 0.0548374999925727,
+        "total": 17.444901599999866,
+        "output_tokens": 473
+      }
+    ]
+  }
+}
