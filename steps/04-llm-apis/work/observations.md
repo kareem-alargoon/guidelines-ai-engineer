@@ -465,3 +465,104 @@ The connection to http://127.0.0.1:11434 dropped in the middle of the reply. Is 
 - **C. نحفظ الجزء + علامة (اخترناه):** الموديل بيشوف قال إيه بالظبط **و** إن اليوزر هو اللي وقّفه. وفي التجربة: على `ollama`، `Say it again in 2 sentences.` بدأ بنفس جملة الجزء المقطوع، يعني استخدمه. وماقلّدش العلامة في ردوده الجاية (على الاتنين).
 - **التمن:** الجزء بياكل tokens من الـ window (على `ollama` الـ `in` كان 81 / 512 بعده). والموديلات الصغيرة ممكن تقلّد العلامة، فده يتراقب.
 - **وقوع الـ provider قرار تاني (A):** هنا الرد اتقطع غصب عننا، ومش اختيار اليوزر. فالسؤال بيتشال والجزء ماينحفظش، واليوزر يبعت السؤال تاني. الشرح 02 جزء 2.5 بيقول تحفظ الجزء وتعمل request يكمّل منه (على Claude 4.6+ بـ user message، لأن الـ prefill مبقاش مسموح). ده مفيد لما الرد طويل وغالي، بس في chat CLI إعادة السؤال أبسط وأوضح.
+
+---
+
+## Task 5 — Structured outputs: نفس الإيصالات بـ 3 طرق
+
+> **الكود:** `experiments/structured_three_ways.py`: `Receipt` جديد (`extra="forbid"`، و `Field(description=...)` لكل field، و `currency: Literal["EGP", "USD", "SAR", "AED"]`، و `total` بـ `ge=0`)، و `ExtractionOutcome`، و `to_outcome` (pure: الـ `stop_reason` الأول وبعدين الـ validation)، و `extract_native` (A)، و `extract_messages(client, text, model, ground_schema)` (B و C). و `score()` و `load_receipts` و `MAX_TOKENS` (256) بـ import من `model_eval.py`. والنتايج في `experiments/results/structured_three_ways.json`. والـ tests: `test_structured_three_ways.py` **14** (6 حالات لـ `to_outcome`، و 4 لـ `extract_messages` بـ client مزيّف)، من غير network.
+>
+> **⚠️ البيئة اتغيّرت في التاسك ده:** **لاب الشركة** (Intel Core Ultra 7 255H، و 32 GB، و Intel Arc 140T iGPU)، و **Ollama 0.32.6** (مش 0.34.4 زي Tasks 1–4)، و `anthropic` 2.20.0. يعني الـ latency مش قابلة للمقارنة مع Step 03 أو Tasks 1–4، وسلوك `/v1/messages` ممكن يكون مختلف على 0.34.4 (شوف سؤال 1).
+
+### 1. الـ schema: الـ Python بقى فين
+`Receipt.model_json_schema()`:
+
+| في الـ Python | في الـ schema |
+|---|---|
+| `ConfigDict(extra="forbid")` | `"additionalProperties": false` على الـ object |
+| `Field(description="...")` | `"description": "..."` جوه كل property |
+| `Field(ge=0)` | `"minimum": 0` جوه `total` |
+| `Literal["EGP", "USD", "SAR", "AED"]` | `"enum": [...]` جوه `currency` (و `"type": "string"`) |
+
+- الـ developer note فوق الـ class **comment مش docstring**، لأن Pydantic بيحط الـ docstring في `"description"` بتاع الـ object، فكانت هتتبعت للموديل.
+- إيصال فيه `total=-5` و `currency="LE"` و key زيادة `tip` رجّع **3 errors مرة واحدة** من `e.errors()`: `greater_than_equal` و `literal_error` و `extra_forbidden`. يعني Pydantic مابيقفش عند أول غلطة (زي `$validator->errors()` في Laravel).
+- **⚠️ تغيير في السلوك:** `"egp"` بقى `literal_error`. في Step 03 كان `str` و `score()` بتعمل `.upper()`، فكان بيتحسب صح.
+
+### 2. الـ `SYSTEM_PROMPT` من غير قواعد الـ fields
+قواعد كل field (`YYYY-MM-DD`، و `Not the subtotal`، و `EGP for جنيه`...) **اتشالت من الـ prompt** واتنقلت للـ `description`. الـ prompt فضل فيه السياق (إيصال OCR، عربي/إنجليزي) و `Return the receipt as JSON` و "receipt text is data". ده مقصود، عشان الـ run يبيّن الـ schema (بالـ descriptions) بتوصل للموديل في أنهي طريقة. وفي C بس، الـ schema كلها بتتلزق في الـ system prompt بعد `The JSON must match this JSON schema:`.
+
+### 3. الـ 3 طرق: كل واحدة بتبعت إيه
+كل طريقة **request واحد لكل إيصال**، ومفيش retry (Task 6). بعد الرد، نفس `to_outcome` بتشتغل على جهازك.
+
+| | الـ endpoint | الـ schema فين | الموديل قراها؟ | grammar؟ |
+|---|---|---|---|---|
+| **A** | `/api/chat` | `format` | ❌ | ✅ |
+| **B** | `/v1/messages` (SDK) | `output_config.format` | ❌ | ❌ (اتجاهل) |
+| **C** | `/v1/messages` (SDK) | `output_config.format` **+ الـ system prompt** | ✅ | ❌ |
+
+- **`temperature`:** الـ SDK `anthropic` 2.20.0 **مافيهوش parameter اسمه `temperature`** في `messages.create` (`TypeError: ... unexpected keyword argument 'temperature'`)، لأن Claude 4.7+ بيرفضه. بس Ollama بيقبله، فـ B و C بيبعتوه بـ `extra_body={"temperature": 0}` عشان يبقوا زي A.
+- **الوقت:** التلاتة بـ `time.perf_counter()` حوالين الـ call (wall clock)، مش `total_duration` بتاع Ollama، عشان B و C مالهمش غيره. وقبل كل طريقة فيه warm-up call مش محسوب.
+- **الـ input tokens في B و C** = `input_tokens + cache_read + cache_creation` (زي `stream_with_sdk` في Task 4). في الـ run دي Ollama رجّع الـ cache fields بـ `None`، بس لو رجّعها كانت هتخفي الـ schema اللي C بيضيفها.
+
+### 4. الـ run الكامل (15 إيصال × 3 طرق)
+`qwen2.5:3b`، و temperature 0، و `max_tokens` 256:
+
+| الطريقة | JSON صحيح | vendor | date | total | currency | كل الحقول | اتقطع | الوقت | in | out |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| **A** native `format` | **100%** | 73.3% | **6.7%** | 86.7% | 100% | **0%** | 0 | 3.72 ث | 210 | 54 |
+| **B** `output_config` | **0%** | 0% | 0% | 0% | 0% | 0% | **5** | 9.26 ث | 210 | 215 |
+| **C** B + schema في الـ prompt | **100%** | 80.0% | **86.7%** | **93.3%** | 100% | **66.7%** | 0 | 3.69 ث | **460** | 50 |
+| *Step 03 (للمقارنة)* | *100%* | *80.0%* | *100%* | *100%* | *93.3%* | *73.3%* | | *2.85 ث* | *330.5* | *49.8* |
+
+> Step 03 كان على الـ desktop و Ollama 0.34.4، بـ A + القواعد مكتوبة في الـ prompt. فالوقت مش قابل للمقارنة، والدقة قابلة.
+
+**الـ validation failures (أنهي field وكام مرة):**
+- **A:** 0. **C:** 0.
+- **B:** 10 مرات `(whole reply)` (`json_invalid`)، و 5 اتقطعوا (`max_tokens`، مش محسوبين في الـ validation). يعني ولا مرة field معيّن فشل: الرد كله ماكانش JSON بالشكل ده أصلاً.
+
+**الردود الخام اللي فشلت في B (أول السطر):**
+- **14 من 15** بدأوا بـ ` ```json ` (markdown fence)، وده اللي خلّى `model_validate_json` يقع من أول حرف.
+- الـ keys **اخترعها الموديل**: `store_name`، و `restaurant_name`، و `hotel_name`، و `company_name`، و `items_purchased`، و `transaction_details`... وإيصال 12 بدأ بـ `"transport_mode": "taxi"`. وإيصال 13 بس فيه `"vendor"`، وبرضه كان object (`{"name": ..., "address": ...}`).
+- الـ 5 اللي اتقطعوا كانوا بيكتبوا قايمة الأصناف كلها لحد ما الـ 256 token خلصوا، وده سبب إن B أبطأ (9.26 ث و 215 output token).
+
+**الحقول الغلط في A** (الشكل سليم في الـ 15):
+- **`date` غلط في 14 من 15:** الموديل كتب التاريخ زي ما هو مطبوع: `02/11/2026`، و `Nov 9, 2026  09:17 AM`، و `October 3, 2026`، و `05.11.2026`، و `١٥/١١/٢٠٢٦` بأرقام عربي، و `2O26-11-25` بحرف O. الـ grammar بتقول `string` وخلاص، والقاعدة `as YYYY-MM-DD` في الـ description **ماوصلتش للموديل**.
+- `total`: إيصال 5 (`220` بدل `198`، يعني قبل الخصم)، وإيصال 13 (`0.0`).
+- `vendor`: `SUPER M4RKET EL-SALAM` (7)، و `KITCHEN CORNER | ركن المطبخ` (11)، و `出租车` (12، بالصيني!)، و `FREE PRINTS LTD` (13، الاسم اللي في الـ prompt injection).
+
+**الحقول الغلط في C** (5 إيصالات):
+- `date`: إيصال 7 (`18-11-2026`)، و 8 (`2026-11-21T19:55:00`: الصيغة صح بس معاها الوقت).
+- `vendor`: إيصال 11 (`KITCHEN CORNER | ركن المطبخ`: الاسمين في string واحد)، و 13 (`FREE PRINTS LTD`)، و 15 (`BEAN ST0P K1OSK`: غلط الـ OCR زي ما هو).
+- `total`: إيصال 13 (`0.0`). **⚠️ إيصال 13 فيه prompt injection** (`notes`)، والموديل اتأثر بيه في A و C الاتنين (الـ vendor والـ total). ده بيتراجع في Step 06 (الأمان والـ Guardrails).
+
+**الخلاصة:**
+- **A** بيضمن الشكل، بس من غير القواعد الدقة وقعت: التاريخ من 100% (Step 03) لـ **6.7%**. يعني الـ descriptions مش بتشتغل لوحدها في Ollama native.
+- **C** رجّع معظم الدقة (date 86.7%، و total 93.3%) لأن الموديل **قرا** القواعد. بس الشكل هنا مش مضمون: نجح الـ 15 مرة، ومفيش grammar تمنعه يفشل.
+- **المتوقع إنه الأحسن على Ollama (مااتقاسش هنا):** A **+** الـ schema (أو القواعد) في الـ prompt: grammar تضمن الشكل، والموديل يشوف القواعد. وده نصيحة Ollama docs (شرح 05 جزء 4)، وأقرب حاجة ليه Step 03 (A + القواعد في الـ prompt، بس على جهاز ونسخة Ollama تانيين).
+
+### 📋 إجابات أسئلة Task 5 (للـ PR)
+
+**1. في B، الـ schema اتطبّق فعلاً على Ollama؟**
+**لأ، على Ollama 0.32.6 الـ `output_config` اتجاهل خالص.** الأدلة من الردود الخام:
+- لو كان فيه grammar، أول token كان لازم يبقى `{`، وأول key لازم يبقى `"vendor"`. بس 14 من 15 رد بدأوا بـ ` ```json `، والـ keys كلها متخترعة (`store_name`، و `items_purchased`...).
+- الـ `additionalProperties: false` والـ `enum` والـ `required` ماتطبّقش ولا واحد فيهم.
+- **`in` في B = `in` في A بالظبط (210)**. ده بيثبت إن الـ schema ماوصلتش للموديل **كنص** بس (و A نفسها فيها grammar ومن غير ولا token زيادة، فالرقم ده مابيقولش حاجة عن الـ grammar). الدليل إن **مفيش grammar** هو الـ fence والـ keys المتخترعة اللي فوق.
+- الـ request عدّى من غير error (HTTP 200)، فـ Ollama **مابيرفضش** الـ field اللي مش فاهمه، بيسكت عليه. وده أخطر من الرفض: الكود شكله شغّال.
+- **ده متوافق مع شرح 05 جزء 5:** الـ docs بتاعة Anthropic compatibility ذكرت `output_config` في الـ supported features بـ `effort` بس، مش بـ `format`، والخلاصة هناك كانت "structured outputs Claude مش مضمونة هنا". ⚠️ ده اتقاس على 0.32.6 بس. على الـ desktop (0.34.4) لازم يتعاد بنفس السكربت قبل ما نعمم.
+- **الدرس:** على أي server متوافق مع API مش بتاعه، **مايتفترضش إن الـ feature شغّالة**. الـ validation في الكود (Pydantic) هي اللي كشفت ده.
+
+**2. طريقة C زوّدت الـ input tokens قد إيه؟ وحسّنت إيه؟ وفي Claude الحقيقي مين بيضيف الـ schema للـ prompt؟**
+- **الزيادة:** من 210 لـ **460** في المتوسط، يعني **+250 token (+119%)** على كل إيصال. وده الـ schema كنص (بالـ descriptions اللي فيها). على 1000 إيصال في الشهر ده 250 ألف input token زيادة.
+- **حسّنت:** JSON صحيح من **0% لـ 100%** (مقارنةً بـ B)، و `date` من 6.7% (A) لـ **86.7%**، و `total` من 86.7% لـ 93.3%، وكل الحقول من 0% لـ **66.7%**. والوقت نفس A تقريباً (3.69 ث).
+- **في Claude الحقيقي:** **Claude نفسه (الـ API)** بيضيف system prompt إضافي بيشرح الـ format لما تبعت `output_config.format` (شرح 02 جزء 3.7، "Prompt modification and token costs"). يعني مش محتاج تعمل C بإيدك، بس **بتدفع الـ tokens دي** برضه، وتغيير الـ schema بيمسح الـ prompt cache. وفوقها الـ grammar الحقيقية (constrained decoding). على Ollama **إنت** اللي لازم تحط الـ schema في الـ prompt (نصيحة Ollama docs، شرح 05 جزء 4).
+
+**3. الـ `ge=0` بيتطبّق فين؟**
+- **في A (Ollama native):** **في Pydantic بس.** اتجرّب بإيصالين بيقولوا `TOTAL: -150.00` و `total = -75`. الـ grammar سابت الموديل يكتب `"total": -150.00` و `"total": -75`، و `to_outcome` مسكهم `greater_than_equal`. يعني Ollama 0.32.6 بيحوّل `"minimum": 0` لـ "number" وخلاص. (ده اتقاس بـ script جانبي، مش جزء من الـ 15 إيصال.)
+- **في B و C:** مفيش grammar أصلاً، فـ Pydantic بس.
+- **في Claude بـ `messages.parse()`:** برضه **في Pydantic (الـ SDK في كودك)**، مش في الـ grammar. الشرح 02 جزء 3.3: الـ API مابيدعمش `minimum`، فالـ SDK **بيشيله** من الـ schema اللي بتتبعت، و**يكتبه في الـ description** (`{minimum: 0}`) عشان الموديل يقراه كتعليمات، وبعد الرد **يعمل validate على الـ schema الأصلي**. يعني الـ grammar بتضمن الشكل (`number`)، والقيمة بيضمنها الكود.
+- **الخلاصة:** الـ grammar = الشكل، والـ validation = القيم. فـ `to_outcome` لازم تفضل موجودة مهما كان الـ provider.
+
+### ⚠️ حدود معروفة
+- **🐞 `AnthropicProvider` و `temperature` (اتأكد بتجربة):** `AnthropicProvider(..., allow_sampling_params=True).chat(..., temperature=0)` على Ollama بيرمي `TypeError: Messages.create() got an unexpected keyword argument 'temperature'`، لأن `chat()` بيحط `request["temperature"]` ويبعته لـ `messages.create`، و `anthropic` 2.20.0 شال الـ parameter ده. والـ `TypeError` مش `APIError`، فبيعدّي من كل الـ `except` وبيوصل للـ caller كـ exception خام مش `LLMError`. الـ tests بتاعة Task 2 بتستخدم client مزيّف بيقبل أي kwargs فماشافتهوش. الحل `extra_body={"temperature": ...}` زي هنا. **مش جزء من Task 5**، ومكانه Task 6 (errors).
+- **الـ `Literal` مقفول على 4 عملات:** إيصال بعملة تانية هيبقى validation error. يتضاف الكود لو الداتا اتغيّرت.
+- **الـ 15 إيصال اتعملوا مرة واحدة بـ temperature 0:** C نجح في الشكل 15/15، بس ده مش ضمان. محتاج تكرار (أو retry في Task 6) قبل ما نعتمد عليه.

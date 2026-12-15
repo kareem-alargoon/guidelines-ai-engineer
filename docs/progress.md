@@ -23,7 +23,11 @@
     - **الحد الأدنى للـ caching:** 512 token لـ Haiku/Sonnet/Opus 5.5 و Fable (وأكتر للأقدم)، والأقصر مش بيتعمله cache **ومن غير error**. فالـ system prompt بتاع الإيصالات (~172 token) **مش هيتعمله cache**، وعمود الـ cache في `cost.py` مش واقعي.
     - **الفرق بين tokenizer الـ Qwen و Claude:** الـ docs مفيهاش إجابة. الـ "+30%" (اللي اتذكرت في Step 03) هي **Claude الجديد مقابل Claude القديم**، مش مقابل Qwen. والقياس الحقيقي بـ `count_tokens` (ببلاش بس محتاج key) في **Bonus B1**.
   - **`cost.py` بيفترض شكل OpenAI للـ usage** (الـ cached جزء من الـ input)، و Anthropic الـ 3 أرقام منفصلين، ومفيش حساب للـ cache writes. اتصلّح في Task 8.
-- **الجاي:** commit و push لمواد الخطوة على `step/04-llm-apis`، وافتح PR، وبعد الـ merge: `work/04-llm-apis` وابدأ بـ **Task 0** (القعدة 1 في `steps/04-llm-apis/README.md`).
+- **مواد Step 04 اتعملها merge** (PR #10). والشغل على `work/04-llm-apis`، تاسك في كل session، وبالترتيب:
+  - ✅ **Task 0** uv project بكود Step 03، و **Task 1** `messages_raw.py`، و **Task 2** `AnthropicProvider` بالـ SDK، و **Task 3** `streaming.py` (3 طرق + TTFT)، و **Task 4** `chat_cli.py` بالـ streaming على أي provider. التفاصيل في `steps/04-llm-apis/work/observations.md`.
+  - ✅ **Task 5 (2026-12-13، لاب الشركة، Ollama 0.32.6):** `experiments/structured_three_ways.py`، والـ 15 إيصال × 3 طرق. **A** (native `format`) الشكل 100% بس التاريخ 6.7% لأن القواعد اتنقلت من الـ prompt للـ `description` والموديل مابيشوفهاش. **B** (`/v1/messages` بـ `output_config`) **0% JSON صحيح**: Ollama 0.32.6 تجاهل `output_config` من غير error. **C** (B + الـ schema في الـ prompt) 100% JSON و 66.7% كل الحقول، بـ +250 input token. و `ge=0` بيتطبّق في Pydantic مش في الـ grammar.
+  - ⚠️ **اتلاحظ في Task 5:** الـ SDK `anthropic` 2.20.0 مافيهوش `temperature` في `messages.create`، فـ `AnthropicProvider.chat()` بـ `allow_sampling_params=True` بيرمي `TypeError` خام مش `LLMError` (اتأكد بتجربة على Ollama، والحل `extra_body`). ولسه ماتصلّحش، ومكانه Task 6.
+- **الجاي:** **Task 6** (Errors و retries) في session جديدة.
 
 ## سجل الخطوات
 | الخطوة | المواد (notes + tasks) | شغلك (PR) | ملاحظات |
@@ -31,9 +35,9 @@
 | 01 — مقدمة | ✅ المصادر التلاتة اتشرحوا | ✅ اتعمله merge | خلصت ✅ |
 | 02 — الـ LLMs من منظور المستخدم | ✅ المصادر الأربعة اتشرحوا + التاسكات | ✅ اتعمله merge (`5bfdb1a`) | خلصت ✅ (Tasks 0–7 + Bonus) |
 | 03 — الموديلات والـ Providers | ✅ المصادر الخمسة اتشرحوا + التاسكات | ✅ اتعمله merge (`09c886e`، PR #9) | خلصت ✅ (Tasks 0–7، والـ Bonus اتساب) |
-| 04 — التعامل مع LLM APIs من Python | 🟡 المصادر السبعة اتشرحوا + التاسكات (مستني PR المواد) | ⬜ | التاسكات على Ollama (`/api/chat` و `/v1/messages`)، و Claude API في Bonus بس |
+| 04 — التعامل مع LLM APIs من Python | ✅ المصادر السبعة اتشرحوا + التاسكات (PR #10) | 🟡 Tasks 0–5 على `work/04-llm-apis` | التاسكات على Ollama (`/api/chat` و `/v1/messages`)، و Claude API في Bonus بس |
 
 ## البيئة
 - الأجهزة: الـ **desktop الشخصي** (i5-14600K، و 32 GB DDR5، ومن غير GPU منفصل، شوف `steps/03-models-and-providers/work/hardware.md`)، ولاب الشركة (من 2026-11-09). الاتنين Windows 11 + PyCharm.
 - Python: 3.13، و venv لكل خطوة في `steps/NN-name/work/.venv` (مش على الـ git). لحد Step 03 بـ `pip install -r requirements.txt`، ومن Step 04 بـ **uv** (`uv sync` من `pyproject.toml` و `uv.lock`).
-- Ollama: **0.34.4**، والموديل `qwen2.5:3b` (3.1B، و `Q4_K_M`، و 1.9GB).
+- Ollama: **0.34.4** على الـ desktop، و **0.32.6** على لاب الشركة (Task 5 اتعمل عليه)، والموديل `qwen2.5:3b` (3.1B، و `Q4_K_M`، و 1.9GB).
