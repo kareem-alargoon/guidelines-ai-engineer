@@ -563,6 +563,131 @@ The connection to http://127.0.0.1:11434 dropped in the middle of the reply. Is 
 - **الخلاصة:** الـ grammar = الشكل، والـ validation = القيم. فـ `to_outcome` لازم تفضل موجودة مهما كان الـ provider.
 
 ### ⚠️ حدود معروفة
-- **🐞 `AnthropicProvider` و `temperature` (اتأكد بتجربة):** `AnthropicProvider(..., allow_sampling_params=True).chat(..., temperature=0)` على Ollama بيرمي `TypeError: Messages.create() got an unexpected keyword argument 'temperature'`، لأن `chat()` بيحط `request["temperature"]` ويبعته لـ `messages.create`، و `anthropic` 2.20.0 شال الـ parameter ده. والـ `TypeError` مش `APIError`، فبيعدّي من كل الـ `except` وبيوصل للـ caller كـ exception خام مش `LLMError`. الـ tests بتاعة Task 2 بتستخدم client مزيّف بيقبل أي kwargs فماشافتهوش. الحل `extra_body={"temperature": ...}` زي هنا. **مش جزء من Task 5**، ومكانه Task 6 (errors).
+- **🐞 `AnthropicProvider` و `temperature` (اتأكد بتجربة):** `AnthropicProvider(..., allow_sampling_params=True).chat(..., temperature=0)` على Ollama بيرمي `TypeError: Messages.create() got an unexpected keyword argument 'temperature'`، لأن `chat()` بيحط `request["temperature"]` ويبعته لـ `messages.create`، و `anthropic` 2.20.0 شال الـ parameter ده. والـ `TypeError` مش `APIError`، فبيعدّي من كل الـ `except` وبيوصل للـ caller كـ exception خام مش `LLMError`. الـ tests بتاعة Task 2 بتستخدم client مزيّف بيقبل أي kwargs فماشافتهوش. الحل `extra_body={"temperature": ...}` زي هنا. **مش جزء من Task 5**، ومكانه Task 6 (errors). ✅ **اتصلّح في Task 6.**
 - **الـ `Literal` مقفول على 4 عملات:** إيصال بعملة تانية هيبقى validation error. يتضاف الكود لو الداتا اتغيّرت.
 - **الـ 15 إيصال اتعملوا مرة واحدة بـ temperature 0:** C نجح في الشكل 15/15، بس ده مش ضمان. محتاج تكرار (أو retry في Task 6) قبل ما نعتمد عليه.
+
+---
+
+## Task 6 — Errors و retries
+
+> **البيئة:** لاب الشركة (2026-12-15)، و Ollama **0.32.6**، و `qwen2.5:3b`، و `anthropic` 2.20.0. الأرقام من الـ output اللي اتلزق في الشات، إلا اللي مكتوب جنبها **(run المساعد)**: دي اتقاست بنفس الكود وعلى نفس اللاب، بس المساعد هو اللي شغّلها.
+
+### 1. الكود اتقسم إزاي
+- **`errors.py` (جديد):** فيه `LLMError` بس. اتنقلت من `llm_client.py` عشان `retry.py` محتاج `LLMError` (`RetryableError` بتورث منها)، و `llm_client.py` محتاج `with_retries`، فلو فضلت في `llm_client.py` كان هيحصل **circular import**. و `llm_client.py` بيعمل re-export، فكل `from llm_client import LLMError` القديمة شغّالة، وهي **نفس الـ class** (`llm_client.LLMError is errors.LLMError` ← `True`).
+- **`retry.py` (جديد):**
+  - `RETRYABLE_STATUS`.
+  - `RetryableError(LLMError)` ومعاها `retry_after`.
+  - `backoff_delay`.
+  - `is_spend_cap`، و `classify_response`.
+  - `parse_retry_after`، و `raise_for_response`: الـ helper اللي الـ clients الاتنين بيستخدموه عشان يحوّلوا الرد لـ exception.
+  - `with_retries`.
+- **`llm_client.py`:**
+  - `send_request` بيرمي `RetryableError` على `ConnectError` و `TimeoutException`.
+  - `handle_http_errors`: الـ 404 فضل `LLMError` برسالة `ollama pull`، والباقي راح لـ `raise_for_response`، والـ body اللي مش JSON بقى `None`.
+  - `chat()` بيبعت المحاولة الواحدة (`post_once`) لـ `with_retries`. والـ validation بره `post_once`، فلو فشلت مفيش ولا محاولة.
+- **`messages_raw.py`:** نفس الفكرة. والـ `perf_counter` بيبدأ **جوه** `post_once`، فالـ `duration_seconds` بيبقى وقت المحاولة اللي نجحت بس، من غير الانتظار.
+- **`providers.py`:**
+  - `AnthropicProvider(max_retries=2)` بيتبعت لـ `anthropic.Anthropic(...)`.
+  - `chat()` **مش** متغلّفة بـ `with_retries`، لأن الـ SDK بيعمل retries لوحده (سؤال 1).
+  - والـ `temperature` اتصلّح (جزء 5).
+
+### 2. قواعد `classify_response` (بالترتيب)
+| # | الشرط | النتيجة |
+|:-:|---|:-:|
+| 1 | `status < 400` | ok |
+| 2 | header `x-should-retry` موجود (أي case) | `"true"` ← retry، وأي حاجة تانية ← fail |
+| 3 | 429 و `error.details.error_code == "enforced_spend_limit_reached"` | fail |
+| 4 | الـ status في `{408, 409, 429, 500, 502, 503, 504, 529}` | retry |
+| 5 | أي حاجة تانية ≥ 400 (400، و 401، و 402، و 403، و 404، و 413، و 422...) | fail |
+
+- **الـ ok قبل الـ header:** عشان 200 جاي معاه `x-should-retry: true` مايتحسبش فشل.
+- **الـ spend cap قبل الـ set:** لو اتبدّلوا، الـ 429 هيرجّع retry قبل ما يوصل للـ check.
+- **الـ body بيتشيك بـ `isinstance` في كل مستوى:** Ollama native بيبعت `{"error": "text"}` (الـ `error` string مش dict)، والـ HTML error page بيدّي `None`.
+
+الـ check السريع (7 حالات: 200، و 503، و 401، و 429 spend cap، و 429 بشكل Ollama، و 500 + `x-should-retry: false`، و 400 + `x-should-retry: true`):
+```
+ok retry fail fail retry fail retry
+```
+
+### 3. `backoff_delay` و `with_retries`
+- `backoff_delay(1..6)` ← `[0.5, 1.0, 2.0, 4.0, 8.0, 8.0]`، والمعادلة `min(base * 2 ** (attempt - 1), cap)`. **مفيش jitter**، فالـ tests deterministic. ولو اتضاف بعدين، يتبعت كـ parameter زي `sleep` (مثلاً `random=lambda: 1.0` في الـ tests).
+- `with_retries`: لو الـ `RetryableError` فيه `retry_after`، بيستخدمه، وإلا `backoff_delay(attempt)`. ومفيش انتظار بعد آخر محاولة: **`raise`** بترمي نفس الـ error object. والـ errors التانية مش بتتمسك أصلاً، فبتطلع على طول. والـ check `is not None` مش truthiness، عشان `retry-after: 0` قيمة حقيقية.
+- check سريع: `fn` بتفشل مرتين وتنجح في التالتة ← `done 3 [0.5, 1.0]`.
+
+### 4. الـ tests (من غير network ومن غير انتظار)
+`test_retry.py`: **11 tests passed** في **0.14 ث** (run المساعد). بانتظار حقيقي كانوا هياخدوا ~12 ث. كل `with_retries` بتاخد `sleep=delays.append`.
+
+| Test | النتيجة |
+|---|---|
+| نجح من أول مرة | 1 call، و `delays == []` |
+| نجح بعد 2 فشل | 3 calls، و `[0.5, 1.0]` |
+| فشل 3 مرات | الـ error اللي طلع **`is`** التالت، و `[0.5, 1.0]` (مفيش انتظار بعد الأخير) |
+| `retry_after=3` | `[3]` بدل 0.5 |
+| 503 + `Retry-After: 2` (header) | `retry_after == 2.0`، و `[2.0, 2.0]` |
+| `ValueError` (bug عندنا) | 1 call، ماتعادش |
+| 401 | `LLMError` مش retryable، و 1 call |
+| 429 spend cap | 1 call |
+| 500 + `x-should-retry: false` | 1 call |
+| + `backoff_delay` و `classify_response` | |
+
+`test_messages_raw.py` زاد 2 (**11 tests passed**): `httpx.post` مزيّف (زي `Http::fake()`).
+- **503 + `retry-after: 0` وبعده 200:** الرد `"Hi!"` بعد نداءين. الـ `retry-after: 0` بيخلّي `time.sleep(0)` يعدّي من غير انتظار، لأن `messages_create_raw` مابتاخدش `sleep`.
+- **400:** نداء واحد بس.
+
+`test_providers.py` بقى **35**: الـ `temperature` في `extra_body`، و `max_retries` بيوصل لـ `client.max_retries`.
+
+**كل الـ test scripts:** 4 و 7 و 11 و 9 و 35 و 11 و 16 و 14، و trim all passed.
+
+### 5. الـ live checks
+| الحالة | الـ error | الوقت |
+|---|---|:-:|
+| `llm_client.chat`، مفيش server (`OLLAMA_URL=http://127.0.0.1:1`) | `RetryableError \| Can't reach Ollama at http://127.0.0.1:1. ...` | **7.9 ث** (3 محاولات) |
+| `llm_client.chat`، موديل مش موجود (`qwen9:1b`) | `LLMError \| Model not found: qwen9:1b. ...` | **0.15 ث** (محاولة واحدة) |
+| `messages_raw.py` demo: الرد العادي | `"Aye matey, ..."`، و 30 in و 29 out | 1.48 ث (الموديل كان loaded) |
+| `messages_raw.py` demo: 404 | `LLMError: Messages API returned HTTP 404 ...` | على طول |
+| `messages_raw.py` demo: port 1 | `LLMError: Can't reach http://127.0.0.1:1. ...` | ~8 ث (run المساعد: الـ demo كله 14.1 ث، منهم 5.3 للرد الأول cold) |
+| `AnthropicProvider(max_retries=2)`، port 1 (run المساعد) | `Can't reach http://127.0.0.1:1. ...` | **7.4 ث** |
+| `AnthropicProvider(max_retries=0)`، port 1 (run المساعد) | نفس الرسالة | **2.0 ث** |
+| `AnthropicProvider(allow_sampling_params=True).chat(temperature=0)` على Ollama | `'Hello there' end_turn` (كان `TypeError` في Task 5) | |
+
+**ليه 7.9 ث مش 1.5 ث؟** محاولة واحدة لـ port 1 على Windows بتاخد **~2.1 ث** لحد ما توصل `ConnectError` (run المساعد، اتقاست مرتين: 2.17 و 2.11). الـ Windows بيعيد الـ SYN كذا مرة لما الاتصال يترفض، وعلى Linux بتبقى ملّي ثواني. فالحساب: 3 × ~2.1 + 1.5 انتظار = ~7.9.
+
+**التمن:** "Ollama مش شغّال" كان بيطلع في ~2.1 ث وبقى ~8 ث. والأسوأ timeout حقيقي: 120 ث × 3 = **6 دقايق** قبل الـ error.
+
+**مااتقاسش live:** الـ 429 والـ 5xx والـ `retry-after` والـ spend cap، لأن Ollama مابيرجّعهمش. اتغطّوا بالـ tests المزيّفة بس.
+
+### 6. الـ Bug بتاع `temperature` (من Task 5) اتصلّح
+- **قبل:** `request["temperature"] = temperature`، و `messages.create(**request)` في `anthropic` 2.20.0 مافيهاش الـ kwarg ده، فبيضرب `TypeError` خام، مش `APIError`، فبيعدّي من كل الـ `except` ومابيبقاش `LLMError`.
+- **بعد:** `request["extra_body"] = {"temperature": temperature}`. الـ SDK بيحطه في الـ JSON من غير ما يتأكد منه، و Ollama بيقبله.
+- **ليه الـ test القديم ماشافهوش:** `fake_client` بيقبل أي `**kwargs`، فكان بيتأكد إن `sent[0]["temperature"] == 0`، يعني من **الغلط نفسه**. الـ test دلوقتي بيتأكد إن `"temperature" not in sent[0]` و `sent[0]["extra_body"] == {"temperature": 0}`.
+- **الدرس:** الـ fake اللي أوسع من الحاجة الحقيقية بيعدّي bugs. الأحسن fake بنفس الـ signature، أو check live واحد على الأقل.
+
+### 📋 إجابات أسئلة Task 6 (للـ PR)
+
+**1. لو عملت retries بتاعتك فوق retries الـ SDK (3 × 3)، إيه اللي هيحصل وقت ما Anthropic عندها مشكلة؟**
+- **عدد الـ requests بيتضرب:** كل محاولة من الـ 3 بتوعنا جواها 3 محاولات للـ SDK، يعني **9 requests** لكل نداء واحد من الكود. ولو فيه طبقة تالتة (Laravel/queue job بـ `$tries = 3`)، يبقوا 27. الأرقام بتتضرب، مش بتتجمع.
+- **وقت ما السيرفر مضغوط (529 overloaded أو 500):** إحنا بنبعتله **أضعاف** الـ load في أسوأ وقت، وكل الـ clients اللي بتعمل كده مع بعض بيعملوا **retry storm** يطوّل الـ outage. وده عكس الهدف من الـ backoff.
+- **المستخدم بيستنى أطول بكتير قبل ما يشوف الـ error:**
+  - **تقدير (مش قياس):** الـ SDK لوحده (`max_retries=2`) خد **7.4 ث** على port 1، فـ 3 × 7.4 + 1.5 انتظار بتوعنا = **~24 ث**، مقابل 2.0 ث من غير retries.
+  - **ومع timeout:** 9 × 120 ث = **18 دقيقة**.
+- **الـ rate limit:** كل request زيادة بيتحسب من الـ RPM، فالـ retries نفسها بتقرّبك من 429 تاني.
+- **الحل:** الـ retries في **طبقة واحدة بس**. يا إما الـ SDK (وده اللي عملناه: `AnthropicProvider` بـ `max_retries` ومن غير `with_retries`)، يا إما `with_retries` و `max_retries=0` على الـ client. ولو فيه queue فوق، يبقى job retries بـ delay كبير، والـ client يعمل محاولة واحدة.
+
+**2. ليه `with_retries` ماينفعش يتحط حوالين stream بالكامل زي ما هو؟ وليه الـ SDK مش بيعمل retry لـ error في stream؟**
+- **تقنياً، مش هيمسك حاجة:** `with_retries(fn)` بيعمل `return fn()`. وأي function فيها `yield` (زي `stream_ollama_native`) بترجّع **generator على طول**، من غير ما تبعت حاجة. فـ `with_retries` بيرجع "نجاح" فوراً، والـ errors بتحصل بعدين **وإحنا بنلف على الـ generator**، بره الـ `try` بتاع `with_retries` خالص.
+- **ولو استهلكنا الـ stream كله جوه `fn`:** يبقى ضيّعنا فايدة الـ streaming (الـ TTFT)، وبقى `chat()` عادي.
+- **والسبب الأهم:** لو الـ error حصل في النص، فيه جزء من الرد **اتبعت فعلاً** للمستخدم (اتطبع في الـ `chat_cli`).
+  - **الإعادة بتبدأ من الأول:** مش بتكمّل من مكان ما وقف. فالنص هيتكرر قدام المستخدم، أو الجزء الأول هيتمسح ويتغيّر.
+  - **الرد الجديد غالباً مختلف:** الموديل مش deterministic، فمش هيبقى نفس البداية أصلاً.
+  - **والـ tokens اللي اتولّدت اتحسبت:** هتدفعها مرتين.
+- **وبعد الـ 200 مفيش status:** الـ error بييجي كـ **event جوه الـ stream** (شرح 04 جزء 1، وشرح 02 جزء 2.2)، فقواعد `classify_response` (الـ status والـ headers) مش بتنطبق.
+- **عشان كده الـ SDK بيعمل retry قبل أول byte بس:** الـ connection والـ status بتاع فتح الـ stream. ونفس الكلام عندنا: ينفع نعمل retry لـ**فتح** الـ stream بس (قبل أول chunk)، وبعد كده الـ error يطلع للـ caller، وهو يقرر. وده اللي `chat_cli` بيعمله من Task 4 (قرار تصميم A: الرد الناقص مايتحفظش في الـ history).
+
+### ⚠️ حدود معروفة
+- **الـ timeouts بتتعاد:** في أسوأ حالة 3 × 120 ث = 6 دقايق قبل الـ error. للـ chat التفاعلي ممكن timeout أقل أو `max_attempts` أقل.
+- **`max_attempts` ثابت (3)** في `llm_client.chat` و `messages_create_raw`، ومش متاح للـ caller. و `sleep` مش متاح كمان، فالـ wiring tests بتعتمد على `retry-after: 0`.
+- **`retry-after` بصيغة تاريخ HTTP** بيتجاهل ويرجع للـ backoff.
+- **مفيش jitter.**
+- **مش متغلّفين بـ `with_retries`:** `OpenAICompatibleProvider.chat()`، والـ streaming (`streaming.py`، والسؤال 2)، و `model_card.py`. الأخير بيستخدم `send_request` و `handle_http_errors` من غير `with_retries`، وبيشتغل عادي لأن `RetryableError` لسه `LLMError`.
+- **الـ 429 والـ 5xx والـ spend cap ماتجرّبوش live** (Ollama مابيرجّعهمش)، اتجرّبوا بالـ fakes بس.

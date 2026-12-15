@@ -334,7 +334,13 @@ def test_anthropic_temperature_sent_when_allowed():
 
     provider.chat([USER_MESSAGE], temperature=0)
 
-    assert sent[0]["temperature"] == 0
+    assert "temperature" not in sent[0]  # create() has no temperature kwarg in anthropic 2.20 (TypeError)
+    assert sent[0]["extra_body"] == {"temperature": 0}
+
+
+def test_anthropic_max_retries_goes_to_the_sdk_client():
+    assert AnthropicProvider("qwen2.5:3b", api_key="ollama", base_url=NO_SERVER).client.max_retries == 2
+    assert AnthropicProvider("qwen2.5:3b", api_key="ollama", base_url=NO_SERVER, max_retries=0).client.max_retries == 0
 
 
 # --- describe_status_error(): one line for an SDK error, no network ---

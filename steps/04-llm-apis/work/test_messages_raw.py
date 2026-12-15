@@ -3,8 +3,11 @@
 The responses are dicts shaped like the docs examples (note 02) and like Ollama's real answer.
 Run from the work folder:  uv run python test_messages_raw.py
 """
+import httpx
+
+import messages_raw
 from llm_client import LLMError
-from messages_raw import build_messages_body, first_text, parse_messages_response
+from messages_raw import build_messages_body, first_text, messages_create_raw, parse_messages_response
 
 
 def message(content: list[dict], stop_reason: str, usage: dict | None = None,
@@ -145,6 +148,53 @@ def test_system_role_in_messages_is_an_llm_error():
     # Mid-conversation too: new Claude models accept it after a user turn, but we reject it on purpose.
     later = [{"role": "user", "content": "Hi"}, {"role": "system", "content": "Be brief."}]
     raises_llm_error(build_messages_body, later, "qwen2.5:3b", 100)
+
+
+# --- messages_create_raw goes through with_retries (Task 6), no network ---
+
+def test_503_is_retried_then_the_answer_is_returned():
+    """httpx.post is replaced for this test: a 503 with retry-after: 0 first (so no real wait), then a 200."""
+    request = httpx.Request("POST", "http://test/v1/messages")
+    answers = [
+        httpx.Response(503, headers={"retry-after": "0"},
+                       json={"type": "error", "error": {"type": "api_error", "message": "busy"}}, request=request),
+        httpx.Response(200, json=message([{"type": "text", "text": "Hi!"}], "end_turn"), request=request),
+    ]
+    calls = []
+
+    def fake_post(*args, **kwargs):
+        calls.append(kwargs["json"])
+        return answers.pop(0)
+
+    real_post = messages_raw.httpx.post
+    messages_raw.httpx.post = fake_post
+    try:
+        result = messages_create_raw([{"role": "user", "content": "Hi"}])
+    finally:
+        messages_raw.httpx.post = real_post  # put the real one back even when the test fails
+
+    assert result.text == "Hi!"
+    assert len(calls) == 2  # the 503, then the 200
+
+
+def test_400_is_not_retried():
+    request = httpx.Request("POST", "http://test/v1/messages")
+    calls = []
+
+    def fake_post(*args, **kwargs):
+        calls.append(kwargs["json"])
+        return httpx.Response(400, json={"type": "error", "error": {"type": "invalid_request_error",
+                                                                    "message": "bad"}}, request=request)
+
+    real_post = messages_raw.httpx.post
+    messages_raw.httpx.post = fake_post
+    try:
+        message_text = raises_llm_error(messages_create_raw, [{"role": "user", "content": "Hi"}])
+    finally:
+        messages_raw.httpx.post = real_post
+
+    assert "HTTP 400" in message_text
+    assert len(calls) == 1
 
 
 if __name__ == "__main__":

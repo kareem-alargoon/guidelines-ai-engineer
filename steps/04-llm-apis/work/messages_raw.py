@@ -9,6 +9,7 @@ import time
 import httpx
 
 from llm_client import TIMEOUT_SECONDS, ChatResult, LLMError
+from retry import RetryableError, raise_for_response, with_retries
 
 ANTHROPIC_VERSION = "2023-06-01"
 
@@ -91,21 +92,29 @@ def messages_create_raw(messages: list[dict[str, str]], model: str = "qwen2.5:3b
         "content-type": "application/json",  # httpx adds it for json= anyway; written to match the docs
     }
 
-    start = time.perf_counter()
-    try:
-        response = httpx.post(url, headers=headers, json=body, timeout=TIMEOUT_SECONDS)
-    except httpx.ConnectError as e:
-        raise LLMError(f"Can't reach {base_url}. Is the server (the Ollama app) running?") from e
-    except httpx.TimeoutException as e:
-        raise LLMError(f"No answer from {base_url} within {TIMEOUT_SECONDS}s.") from e
-    # No timing in the response, so measure it here. It includes the HTTP round trip.
-    duration = time.perf_counter() - start
+    def post_once() -> ChatResult:
+        """One attempt. The clock starts here, so duration_seconds never includes the waits between attempts."""
+        start = time.perf_counter()
+        try:
+            response = httpx.post(url, headers=headers, json=body, timeout=TIMEOUT_SECONDS)
+        except httpx.ConnectError as e:
+            raise RetryableError(f"Can't reach {base_url}. Is the server (the Ollama app) running?") from e
+        except httpx.TimeoutException as e:
+            raise RetryableError(f"No answer from {base_url} within {TIMEOUT_SECONDS}s.") from e
+        # No timing in the response, so measure it here. It includes the HTTP round trip.
+        duration = time.perf_counter() - start
 
-    if response.status_code >= 400:
-        # The body is JSON like {"type": "error", "error": {"type": ..., "message": ...}}
-        raise LLMError(f"Messages API returned HTTP {response.status_code}: {response.text.strip()}")
+        if response.status_code >= 400:
+            try:
+                error_body = response.json()  # {"type": "error", "error": {"type": ..., "message": ...}}
+            except ValueError:
+                error_body = None
+            raise_for_response(response.status_code, response.headers, error_body,
+                               f"Messages API returned HTTP {response.status_code}: {response.text.strip()}")
 
-    return parse_messages_response(response.json(), duration)
+        return parse_messages_response(response.json(), duration)
+
+    return with_retries(post_once)  # connection errors, timeouts, 429/5xx: tried up to 3 times
 
 
 if __name__ == "__main__":

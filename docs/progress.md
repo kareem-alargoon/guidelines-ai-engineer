@@ -26,8 +26,15 @@
 - **مواد Step 04 اتعملها merge** (PR #10). والشغل على `work/04-llm-apis`، تاسك في كل session، وبالترتيب:
   - ✅ **Task 0** uv project بكود Step 03، و **Task 1** `messages_raw.py`، و **Task 2** `AnthropicProvider` بالـ SDK، و **Task 3** `streaming.py` (3 طرق + TTFT)، و **Task 4** `chat_cli.py` بالـ streaming على أي provider. التفاصيل في `steps/04-llm-apis/work/observations.md`.
   - ✅ **Task 5 (2026-12-13، لاب الشركة، Ollama 0.32.6):** `experiments/structured_three_ways.py`، والـ 15 إيصال × 3 طرق. **A** (native `format`) الشكل 100% بس التاريخ 6.7% لأن القواعد اتنقلت من الـ prompt للـ `description` والموديل مابيشوفهاش. **B** (`/v1/messages` بـ `output_config`) **0% JSON صحيح**: Ollama 0.32.6 تجاهل `output_config` من غير error. **C** (B + الـ schema في الـ prompt) 100% JSON و 66.7% كل الحقول، بـ +250 input token. و `ge=0` بيتطبّق في Pydantic مش في الـ grammar.
-  - ⚠️ **اتلاحظ في Task 5:** الـ SDK `anthropic` 2.20.0 مافيهوش `temperature` في `messages.create`، فـ `AnthropicProvider.chat()` بـ `allow_sampling_params=True` بيرمي `TypeError` خام مش `LLMError` (اتأكد بتجربة على Ollama، والحل `extra_body`). ولسه ماتصلّحش، ومكانه Task 6.
-- **الجاي:** **Task 6** (Errors و retries) في session جديدة.
+  - ⚠️ **اتلاحظ في Task 5:** الـ SDK `anthropic` 2.20.0 مافيهوش `temperature` في `messages.create`، فـ `AnthropicProvider.chat()` بـ `allow_sampling_params=True` بيرمي `TypeError` خام مش `LLMError` (اتأكد بتجربة على Ollama، والحل `extra_body`). ✅ اتصلّح في Task 6.
+  - ✅ **Task 6 (2026-12-15، لاب الشركة، Ollama 0.32.6): Errors و retries.**
+    - **الملفات الجديدة:** `retry.py` (`classify_response` بقواعد الـ docs، و `backoff_delay` 0.5 ← 8، و `with_retries` بـ `sleep` متبعت كـ parameter)، و `errors.py` (`LLMError` اتنقلت هنا عشان الـ circular import)، و `test_retry.py` (11 test، من غير network ومن غير انتظار).
+    - **الـ wiring:** `llm_client.chat` و `messages_create_raw` بقوا بيعيدوا الـ connection errors والـ timeouts والـ 429/5xx. والـ 404 بيطلع على طول (0.15 ث).
+    - **التمن:** مفيش server بقى ~7.9 ث بدل ~2.1 ث (الـ connection refused على Windows بياخد ~2.1 ث للمحاولة).
+    - **الـ SDK:** `AnthropicProvider(max_retries=...)`: على port 1، `2` ← 7.4 ث و `0` ← 2.0 ث (run المساعد). والـ `temperature` بقى في `extra_body`.
+    - **إجابات الـ PR:** retries فوق retries الـ SDK = 9 requests لكل نداء و retry storm وقت الـ outage، فالـ retries في طبقة واحدة بس. والـ stream مايتعادش في النص، لأن الجزء اللي اتبعت للمستخدم مايترجعش، والـ generator أصلاً بيرجع قبل أي error.
+    - التفاصيل في `observations.md`.
+- **الجاي:** **Task 7** (Async: الإيصالات بالتوازي) في session جديدة.
 
 ## سجل الخطوات
 | الخطوة | المواد (notes + tasks) | شغلك (PR) | ملاحظات |
@@ -35,7 +42,7 @@
 | 01 — مقدمة | ✅ المصادر التلاتة اتشرحوا | ✅ اتعمله merge | خلصت ✅ |
 | 02 — الـ LLMs من منظور المستخدم | ✅ المصادر الأربعة اتشرحوا + التاسكات | ✅ اتعمله merge (`5bfdb1a`) | خلصت ✅ (Tasks 0–7 + Bonus) |
 | 03 — الموديلات والـ Providers | ✅ المصادر الخمسة اتشرحوا + التاسكات | ✅ اتعمله merge (`09c886e`، PR #9) | خلصت ✅ (Tasks 0–7، والـ Bonus اتساب) |
-| 04 — التعامل مع LLM APIs من Python | ✅ المصادر السبعة اتشرحوا + التاسكات (PR #10) | 🟡 Tasks 0–5 على `work/04-llm-apis` | التاسكات على Ollama (`/api/chat` و `/v1/messages`)، و Claude API في Bonus بس |
+| 04 — التعامل مع LLM APIs من Python | ✅ المصادر السبعة اتشرحوا + التاسكات (PR #10) | 🟡 Tasks 0–6 على `work/04-llm-apis` | التاسكات على Ollama (`/api/chat` و `/v1/messages`)، و Claude API في Bonus بس |
 
 ## البيئة
 - الأجهزة: الـ **desktop الشخصي** (i5-14600K، و 32 GB DDR5، ومن غير GPU منفصل، شوف `steps/03-models-and-providers/work/hardware.md`)، ولاب الشركة (من 2026-11-09). الاتنين Windows 11 + PyCharm.

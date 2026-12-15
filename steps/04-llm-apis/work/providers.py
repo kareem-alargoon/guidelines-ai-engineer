@@ -254,7 +254,8 @@ class AnthropicProvider(LLMProvider):
     name = "anthropic"
 
     def __init__(self, model: str, api_key: str, base_url: str | None = None,
-                 default_max_tokens: int = 1024, allow_sampling_params: bool = False):
+                 default_max_tokens: int = 1024, allow_sampling_params: bool = False,
+                 max_retries: int = 2):
         self.model = model
         self.base_url = base_url or "https://api.anthropic.com"  # only for error messages
         self.default_max_tokens = default_max_tokens
@@ -263,7 +264,10 @@ class AnthropicProvider(LLMProvider):
         # One client per provider, built once: it keeps a connection pool, so every chat()
         # reuses the open connection instead of a new TCP (and TLS) handshake.
         # base_url=None means the SDK's default: the real Anthropic API.
-        self.client = anthropic.Anthropic(base_url=base_url, api_key=api_key, timeout=TIMEOUT_SECONDS)
+        # The SDK retries by itself (connection errors, 408/409/429/5xx, x-should-retry, retry-after).
+        # 2 = the SDK's default; 0 = no retries. We don't wrap chat() in with_retries: that would be 3 x 3.
+        self.client = anthropic.Anthropic(base_url=base_url, api_key=api_key, timeout=TIMEOUT_SECONDS,
+                                          max_retries=max_retries)
 
     def chat(
         self,
@@ -297,7 +301,10 @@ class AnthropicProvider(LLMProvider):
         if stop:
             request["stop_sequences"] = stop  # same idea, Anthropic's name
         if temperature is not None:
-            request["temperature"] = temperature  # only reached with allow_sampling_params=True
+            # Only reached with allow_sampling_params=True. Not request["temperature"]: create() in
+            # anthropic 2.20 has no such kwarg and raises a raw TypeError (Task 5). extra_body puts it
+            # in the JSON as is, without the SDK checking it.
+            request["extra_body"] = {"temperature": temperature}
 
         start = time.perf_counter()
         # Turn the SDK's exceptions into LLMError, so callers only catch one type and never see the SDK.

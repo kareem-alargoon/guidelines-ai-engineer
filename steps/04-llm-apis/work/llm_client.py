@@ -6,6 +6,10 @@ from typing import Any
 from enum import Enum
 from dataclasses import dataclass
 
+# Re-exported: `from llm_client import LLMError` keeps working everywhere (same class).
+from errors import LLMError
+from retry import RetryableError, raise_for_response, with_retries
+
 # 127.0.0.1, not "localhost": on Windows "localhost" tries IPv6 (::1) first, Ollama only
 # listens on IPv4, and every request lost ~2 s before falling back (measured in Step 03, Task 3).
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
@@ -20,10 +24,6 @@ class Role(Enum):
 
 
 VALID_ROLES = {role.value for role in Role}
-
-
-class LLMError(Exception):
-    """Base class for all LLM-related errors."""
 
 
 @dataclass
@@ -52,25 +52,30 @@ def convert_from_nanoseconds_to_seconds(nanoseconds: int) -> float:
 
 
 def send_request(url: str, body: dict[str, Any], timeout: float) -> httpx.Response:
+    # RetryableError, not LLMError: the next attempt may pass (Task 6, like the SDK's rules).
     try:
         return httpx.post(url, json=body, timeout=timeout)
     except httpx.ConnectError as e:
-        raise LLMError(f"Can't reach Ollama at {OLLAMA_URL}. Make sure the Ollama app is running.") from e
+        raise RetryableError(f"Can't reach Ollama at {OLLAMA_URL}. Make sure the Ollama app is running.") from e
     except httpx.TimeoutException as e:
-        raise LLMError(
+        raise RetryableError(
             f"Ollama didn't answer within {timeout}s. "
             "The model may still be loading."
         ) from e
 
 
 def handle_http_errors(response: httpx.Response, model: str) -> None:
+    """Raise for an error response: RetryableError (429, 5xx...) or LLMError (404, 400...)."""
     if response.status_code == 404:
         raise LLMError(f"Model not found: {model}. Download it with: ollama pull {model}")
-
+    if response.status_code < 400:
+        return
     try:
-        response.raise_for_status()
-    except httpx.HTTPStatusError as e:
-        raise LLMError(f"Ollama returned HTTP {response.status_code}: {response.text}") from e
+        body = response.json()
+    except ValueError:  # not JSON (an HTML error page from a proxy)
+        body = None
+    raise_for_response(response.status_code, response.headers, body,
+                       f"Ollama returned HTTP {response.status_code}: {response.text}")
 
 
 def validate_params(temperature: float | None, top_p: float | None) -> None:
@@ -156,8 +161,13 @@ def chat(
     if keep_alive is not None:
         body["keep_alive"] = keep_alive
 
-    response = send_request(url, body, TIMEOUT_SECONDS)
-    handle_http_errors(response, model)
+    def post_once() -> httpx.Response:
+        """One attempt: send, then raise RetryableError / LLMError for an error response."""
+        response = send_request(url, body, TIMEOUT_SECONDS)
+        handle_http_errors(response, model)
+        return response
+
+    response = with_retries(post_once)  # connection errors, timeouts, 429/5xx: tried up to 3 times
 
     data = response.json()
     return ChatResult(
