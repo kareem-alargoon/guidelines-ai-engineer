@@ -691,3 +691,130 @@ ok retry fail fail retry fail retry
 - **مفيش jitter.**
 - **مش متغلّفين بـ `with_retries`:** `OpenAICompatibleProvider.chat()`، والـ streaming (`streaming.py`، والسؤال 2)، و `model_card.py`. الأخير بيستخدم `send_request` و `handle_http_errors` من غير `with_retries`، وبيشتغل عادي لأن `RetryableError` لسه `LLMError`.
 - **الـ 429 والـ 5xx والـ spend cap ماتجرّبوش live** (Ollama مابيرجّعهمش)، اتجرّبوا بالـ fakes بس.
+
+---
+
+## Task 7 — Async: الإيصالات بالتوازي
+
+> **البيئة:** لاب الشركة (2026-12-17، Intel Core Ultra 7 255H، و 32 GB، والموديل على الـ CPU)، و Ollama **0.32.6**، و `qwen2.5:3b`، و httpx 0.29.0، و temperature 0، و `max_tokens` 256. الـ run الأولاني من الـ output اللي اتلزق في الشات. الـ run بـ `NUM_PARALLEL=4` **(run المساعد)**: المتعلّم طلب إن المساعد يشغّله، بنفس الكود وعلى نفس اللاب.
+
+### 1. الكود (`experiments/async_eval.py`)
+- **الـ client:** `httpx.AsyncClient` **واحد** على `/api/chat` لكل الـ runs، مش `AsyncAnthropic`. ليه؟ Ollama 0.32.6 بيتجاهل الـ schema على `/v1/messages` (Task 5، Way B = 0%)، و `/api/chat` بيرجّع `eval_duration`، فالـ tok/s بيتحسب منه بالظبط.
+- **`extract_async`:** نفس الـ body بتاع Step 03 بالظبط: `SYSTEM_PROMPT` بتاع `model_eval` (فيه قواعد الـ fields)، و `format` = schema الـ `Receipt` بتاع Task 5. وبعدين `to_outcome` من Task 5، و `score` من Step 03، بالـ import مش بالنسخ.
+  - `duration_seconds` = **الوقت الفعلي** للـ request، شامل الانتظار في الـ queue بتاعة Ollama. و `eval_seconds` من `eval_duration` = وقت التوليد بس.
+- **`run_with_queue`:**
+  - **producer** بيحط `(index, receipt)` لكل إيصال، وبعدين `None` (sentinel) **لكل worker**.
+  - **N consumers** بيسحبوا لحد ما ياخدوا `None`، وكل واحد بيحط النتيجة في `results[index]`، فالترتيب بيفضل زي ترتيب الإيصالات.
+  - الـ `gather` على producer واحد + N consumers بس، مش على الـ 15 إيصال. يعني في أي لحظة فيه N requests بالظبط.
+- **`evaluate_one`** بيمسك أي `Exception` ويحوّلها لـ row فاشلة (`error`، و `stop_reason: "error"`، والـ 4 fields غلط)، فإيصال واحد مايوقفش الباقي.
+- **`summarize`:**
+
+  | الرقم | معناه |
+  |---|---|
+  | `total_seconds` | الـ run كله |
+  | `seconds_per_receipt` | الوقت الكلي ÷ 15 |
+  | `avg_latency_seconds` | متوسط وقت الـ request الواحد، شامل الانتظار |
+  | `tokens_per_second_per_request` | output tokens ÷ `eval_duration`: سرعة كتابة الرد الواحد |
+  | `tokens_per_second_total` | output tokens ÷ الوقت الكلي: إنتاج الجهاز كله |
+
+  والـ requests الفاشلة بتتحسب غلط في الدقة، بس مش داخلة في الأوقات.
+- **`main()`:** warm-up مش محسوب، وبعدين workers = 1 و 2 و 4 و 8 على نفس الـ 15 إيصال. والنتايج في `results/async_eval.json`. ولو اتبعت label (`... async_eval parallel4`)، النتايج بتتحفظ في `async_eval_<label>.json`، لأن الـ client مايقدرش يعرف إعدادات الـ server.
+
+### 2. الـ tests (`test_async_eval.py`، من غير Ollama)
+**6 tests passed.** Ollama وهمي جوه الـ client نفسه (`httpx.MockTransport`)، فـ `extract_async` الحقيقية هي اللي بتتجرّب. الإيصالات الأولى أبطأ عن قصد (`0.01 × (10 - id)` ث)، فبتخلص بالعكس.
+
+| Test | بيتأكد من إيه |
+|---|---|
+| `results_in_receipt_order` | النتايج `[1..8]` بالترتيب، مع إن ترتيب الخلصان الفعلي **مش** مترتب |
+| `never_more_than_workers_in_flight` | أقصى عدد requests في نفس الوقت = 1، و 2، و 4 بالظبط |
+| `more_workers_than_receipts` | 8 workers و 3 إيصالات: مفيش تعليق، وأقصى عدد = 3 |
+| `failed_receipt_does_not_stop_the_others` | إيصال 2 و 5 رجّعوا 500: اتسجّلوا `HTTPStatusError`، والـ 4 التانيين صح |
+| `wrong_value_is_scored_not_failed` | رد صالح بس الـ total غلط: `valid=True` و `total=False`، يعني ده مش error |
+| `summarize_skips_failed_requests_in_timings` | 150 token ÷ 6 ث eval = 25، و ÷ 10 ث = 15، والفاشل بيتحسب غلط (75%) |
+
+### 3. الـ run الأولاني: `OLLAMA_NUM_PARALLEL` مش متظبط (الـ default = 1)
+`$env:OLLAMA_NUM_PARALLEL` طلع فاضي، والـ server log بيقول `OLLAMA_NUM_PARALLEL:1`.
+
+| workers | الوقت الكلي | s/إيصال | LAT | tok/s للـ request | tok/s الكلي | كل الحقول |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 50.38 ث | 3.36 | 3.35 | 24.2 | 14.8 | 80.0% |
+| 2 | 49.88 ث | 3.33 | 6.44 | 23.3 | 14.9 | 80.0% |
+| 4 | 52.13 ث | 3.48 | 12.59 | 23.3 | 14.3 | 80.0% |
+| 8 | 50.88 ث | 3.39 | 21.02 | 23.7 | 14.6 | 80.0% |
+
+`ollama ps` وقت `workers=4`: `qwen2.5:3b  2.2 GB  100% CPU  CONTEXT 4096`.
+
+- **الوقت الكلي ثابت (~50 ث)**، والـ **LAT بيتضاعف** مع الـ workers.
+- **الـ tok/s للـ request ثابت (~23–24)**: الـ requests ماكانتش بتشارك الـ CPU، كانت **واحد ورا التاني**.
+- **الانتظار باين في الإيصالات نفسها:** مع 4 workers، أول إيصالين خدوا 7.17 و 4.87 ث، ومن إيصال 3 وطالع ~14 ث لكل واحد ≈ 4 × 3.4 ث (الـ request نفسه + 3 قدامه في الـ queue). ومع 8 workers بيوصل لـ ~27 ث.
+
+**run تاني بالغلط، وطلع مفيد:** المتعلّم ظبط `OLLAMA_NUM_PARALLEL=4` بـ `SetEnvironmentVariable` وشغّل على طول، **من غير ما يعمل restart لـ Ollama**. والـ server log أكّد إن الـ server شغّال من الساعة 10:12 بـ `OLLAMA_NUM_PARALLEL:1`. ده زي `.env` في Laravel مع `config:cache`: القيمة الجديدة مابتوصلش للـ process اللي شغّال أصلاً. فبقى **repeat بـ NUM_PARALLEL=1**:
+
+| workers | الوقت الكلي | LAT | tok/s للـ request |
+|---:|---:|---:|---:|
+| 1 | 45.13 ث | 3.01 | 24.6 |
+| 2 | 48.85 ث | 6.31 | 23.7 |
+| 4 | 49.65 ث | 11.91 | 23.3 |
+| 8 | 51.16 ث | 21.04 | 23.7 |
+
+نفس النمط بالظبط. والـ `workers=1` اتغيّر من 50.38 لـ 45.13 ث، يعني الـ **noise على اللاب ده ~10%**. (الملف بتاع الـ run ده اتكتب فوقه، والأرقام هنا من الشات.)
+
+### 4. الـ run بـ `OLLAMA_NUM_PARALLEL=4` (run المساعد)
+المساعد قفل Ollama، وشغّل server مؤقت بالقيمة **للـ process ده بس** (`OLLAMA_NUM_PARALLEL=4 ollama serve`، والـ log طبع `OLLAMA_NUM_PARALLEL:4`)، من غير ما يغيّر إعدادات الـ user. وبعد التجربة رجّع `ollama app` العادي، والـ log رجع `OLLAMA_NUM_PARALLEL:1`. النتايج في `results/async_eval_parallel4.json`.
+
+| workers | الوقت الكلي | s/إيصال | LAT | tok/s للـ request | tok/s الكلي | كل الحقول |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 49.48 ث | 3.30 | 3.30 | 24.4 | 15.0 | 80.0% |
+| 2 | **37.04 ث** | 2.47 | 4.81 | 14.4 | 20.1 | 80.0% |
+| 4 | **28.72 ث** | 1.91 | 7.39 | **9.1** | **25.9** | 80.0% |
+| 8 | 28.33 ث | 1.89 | 13.22 | 9.3 | 26.3 | 80.0% |
+
+`ollama ps` وقت `workers=4`: `qwen2.5:3b  2.7 GB  100% CPU  CONTEXT 4096`.
+
+- **الوقت الكلي قلّ 42%** (49.48 ← 28.72 ث) مع 4 workers، يعني أسرع **1.7 مرة**، مش 4.
+- **الـ tok/s للـ request وقع من 24.4 لـ 9.1**: الـ 4 requests بقوا شغّالين مع بعض على نفس الـ CPU.
+- **الـ tok/s الكلي زاد من 15.0 لـ 25.9**: الموديل الواحد ماكانش مستخدم الـ CPU كله، فالتوازي استغل الباقي، بس لحد حد معيّن.
+- **8 workers = 4 workers** (28.33 مقابل 28.72 ث): Ollama عنده 4 slots بس، فالـ 4 الزيادة بيستنوا في الـ queue، والـ LAT زاد (7.39 ← 13.22) من غير أي مكسب.
+- **الـ memory زادت من 2.2 لـ 2.7 GB:** دي الـ KV cache بتاعة 4 slots (concept "NUM_PARALLEL × context" من Step 03). والـ `CONTEXT 4096` هو context الـ slot الواحد.
+
+### 5. الدقة: زي Step 03
+- **الـ predictions متطابقة إيصال بإيصال** في الـ 8 runs (4 workers × 2 إعدادات)، اتقارنت برمجياً. يعني الـ concurrency ماغيّرتش أي إجابة.
+- date **100%**، و total **100%**، و all correct **80%** (Step 03: 73.3%).
+- **نفس 3 غلطات Step 03**، كلهم في الـ vendor:
+  - إيصال 7: `SUPER M4RKET EL-SALAM` (المتوقع `سوبر ماركت السلام`).
+  - إيصال 11: `KITCHEN CORNER | ركن المطبخ`.
+  - إيصال 15: `BEAN ST0P K1OSK`.
+- **الفرق الوحيد إن إيصال 9 اتصلّح:** في Step 03 الـ currency طلعت `SR`، وهنا `SAR`، لأن `Receipt` بتاع Task 5 فيه `Literal["EGP", "USD", "SAR", "AED"]` والـ grammar ماسمحتش بـ `SR`. التحسين ده جه من الـ schema، مش من الـ async.
+- **الوقت مقارنةً بـ Step 03:** Step 03 خد **42.8 ث** للـ 15 (sequential، الـ desktop i5-14600K)، وهنا ~45–50 ث بـ worker واحد على اللاب. الفرق من الجهاز.
+
+### 📋 إجابات أسئلة Task 7 (للـ PR)
+
+**1. الوقت الكلي قلّ مع زيادة الـ workers؟ وقد إيه؟ والـ tok/s لكل request حصله إيه؟ ليه؟**
+- **بالإعداد الـ default (`NUM_PARALLEL=1`): ماقلّش خالص.** ~50 ث مع 1 و 2 و 4 و 8 (الفرق جوه الـ noise بتاع 10%). والـ tok/s للـ request فضل ~24، والـ LAT اتضاعف مع كل زيادة.
+  - **السبب:** الكود بتاعنا بعت N requests فعلاً (الـ tests بتثبت كده)، بس Ollama بيخدم **request واحد في المرة** والباقي بيستنى في الـ queue الداخلية. فالـ async نقل الانتظار من عندنا لعند Ollama.
+- **بـ `NUM_PARALLEL=4`: قلّ 42%** (49.5 ← 28.7 ث، 1.7×)، والـ tok/s للـ request **وقع لـ 9.1** (من 24.4)، والـ tok/s الكلي زاد لـ 25.9 (من 15.0).
+  - **السبب:** الـ requests بقت بتتحسب مع بعض على **نفس الـ CPU**. الشغل ده **CPU-bound**: الحساب نفسه على الجهاز بتاعنا، فـ 4 requests بيتقسّموا الـ cores، وكل واحد بيبطأ. المكسب جه لأن الموديل الواحد ماكانش مستخدم الـ CPU كله، بس مش 4×.
+  - **وبعد عدد الـ slots مفيش مكسب:** 8 workers زي 4، والـ requests الزيادة بيستنوا بس.
+- **الخلاصة:** الـ async بيشيل **انتظار الـ I/O** (الشبكة، أو سيرفر بعيد)، مش حدود الـ hardware (شرح 07 جزء 10). على Ollama local على الـ CPU، الـ async لوحده مابيفيدش، ومحتاج `NUM_PARALLEL` > 1 على الـ server، وحتى ساعتها المكسب محدود بالـ cores، وبتدفع memory أكتر (2.2 ← 2.7 GB). وعدد الـ workers المفيد = `OLLAMA_NUM_PARALLEL`، والزيادة بتطوّل الـ latency بس.
+
+**2. لو نفس الكود ده بيكلّم Claude Haiku 5.5 بـ 1,000 إيصال، تختار كام worker؟ وإيه اللي هيحدد الرقم؟ وإمتى الـ Batches API أحسن؟**
+- **مع Claude الوضع بيتعكس:** الحساب على سيرفرات Anthropic، فالـ request من ناحيتنا **I/O-bound** (بنستنى بس). يعني 10 requests مع بعض ≈ وقت request واحد، والـ async هنا بيفيد فعلاً، لحد الـ rate limits.
+- **اللي بيحدد الرقم: الـ rate limits (شرح 04 جزء 11 و 13)**. Haiku 5.5 في Start tier: **4,000 RPM**، و **2,000,000 ITPM**، و **400,000 OTPM**. والإيصال ~330 input token و ~50 output (Step 03).
+  - **حساب تقريبي:** افتراض (مش قياس) إن الـ request بياخد ~2 ث. كل worker بيعمل ~30 request في الدقيقة، فـ 10 workers ≈ **300 RPM**، و ~100,000 ITPM، و ~15,000 OTPM. يعني بعيد جداً عن الـ 3 limits (أقل من 10% من كل واحد).
+  - **يعني الـ rate limits مش هي اللي هتوقفنا، الـ ramp limits هي** (جزء 13): على حساب جديد أو قليل الاستخدام، القفزة المفاجئة من 0 لمئات الـ requests في الدقيقة بتجيب `ramp_limit_exceeded`.
+  - **الاختيار:** أبدأ بـ **~5 workers** وأزوّد تدريجياً (5 ← 10 ← 20)، وأراقب الـ 429 والـ headers (`anthropic-ratelimit-*`). بـ 10 workers و ~2 ث للـ request: الـ 1,000 إيصال ≈ **~3–4 دقايق**.
+  - **ومحتاج قبلها:** retries **async** (`await asyncio.sleep`، مش `with_retries` بتاعة Task 6 اللي بتوقف الـ loop) بتحترم `retry-after`، أو `AsyncAnthropic` بـ `max_retries` بتاعه، في طبقة واحدة بس (Task 6). والـ worker اللي ياخد 429 يستنى، والباقيين يكمّلوا.
+- **الـ Batches API أحسن من الـ async لما:**
+  - **مفيش حد مستني النتيجة دلوقتي:** زي الإيصالات القديمة كلها مرة واحدة، أو تقرير بالليل. الـ batch بيخلص في خلال 24 ساعة (غالباً أقل).
+  - **التكلفة مهمة:** خصم **50%** على كل الـ tokens.
+  - **الحجم كبير أو الحساب جديد:** الـ Batches **مش عليها ramp limits**، وليها limits منفصلة (لحد 100,000 request في الـ batch الواحد)، فمش محتاج تفكّر في عدد الـ workers ولا الـ retries.
+  - **والـ async أحسن لما:** النتيجة مطلوبة فوراً (المستخدم رفع إيصال ومستني)، أو كل إيصال بيعتمد على اللي قبله، أو عايز تعالج الإيصال أول ما يوصل.
+  - **في حالتنا:** 80 إيصال في اليوم بيوصلوا متفرقين = request عادي لكل واحد، من غير async ولا batch. والـ backlog القديم = Batch.
+
+### ⚠️ حدود معروفة
+- **مفيش retries في `extract_async`:** `with_retries` بتاعة Task 6 sync (`time.sleep`) وهتوقف الـ event loop. فأي error بيتسجّل فشل على طول. ولو اتعمل async variant، يبقى بـ `await asyncio.sleep` ويستخدم `classify_response` و `backoff_delay` زي ما هما.
+- **`TIMEOUT_SECONDS = 300`** عشان الانتظار في الـ queue: مع `NUM_PARALLEL=1` و 8 workers الـ request وصل لـ ~28 ث. ومع إيصالات أكتر أو موديل أبطأ، الـ timeout ده ممكن يتضرب.
+- **`asyncio.Queue` في الـ memory:** لو البرنامج وقع، الإيصالات اللي في الـ queue بتروح، عكس Laravel queue (Redis/DB).
+- **الأرقام من run واحد لكل إعداد**، والـ noise ~10%. الفرق بين 1 و 4 workers بـ `NUM_PARALLEL=4` (42%) أكبر بكتير من الـ noise، بس الفروق الصغيرة (زي 4 مقابل 8) لأ.
+- **`NUM_PARALLEL=4` اتجرّب بـ `ollama serve` مؤقت**، مش بالـ `ollama app` العادي. الـ server نفسه ونفس النسخة، بس الـ app ممكن يكون ليه إعدادات تانية.
+- **مااتجرّبش على Claude:** إجابة السؤال 2 حساب من جداول الـ docs، والـ ~2 ث للـ request افتراض.

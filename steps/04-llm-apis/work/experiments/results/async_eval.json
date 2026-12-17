@@ -1,0 +1,1471 @@
+{
+  "date": "2026-12-17T14:34:35",
+  "machine": "company laptop (Intel Core Ultra 7 255H, 32 GB, Intel Arc 140T iGPU)",
+  "ollama_version": "0.32.6",
+  "model": "qwen2.5:3b",
+  "receipts": 15,
+  "temperature": 0,
+  "max_tokens": 256,
+  "runs": [
+    {
+      "summary": {
+        "workers": 1,
+        "total_seconds": 50.38,
+        "seconds_per_receipt": 3.36,
+        "avg_latency_seconds": 3.35,
+        "tokens_per_second_per_request": 24.2,
+        "tokens_per_second_total": 14.8,
+        "accuracy": {
+          "vendor": 80.0,
+          "date": 100.0,
+          "total": 100.0,
+          "currency": 100.0
+        },
+        "all_correct": 80.0,
+        "errors": 0
+      },
+      "results": [
+        {
+          "id": 1,
+          "language": "en",
+          "error": null,
+          "valid": true,
+          "stop_reason": "stop",
+          "scores": {
+            "vendor": true,
+            "date": true,
+            "total": true,
+            "currency": true
+          },
+          "all_correct": true,
+          "predicted": {
+            "vendor": "GREEN BASKET MARKET",
+            "date": "2026-11-02",
+            "total": 487.35,
+            "currency": "EGP"
+          },
+          "latency_seconds": 2.44,
+          "output_tokens": 51,
+          "eval_seconds": 2.209
+        },
+        {
+          "id": 2,
+          "language": "ar",
+          "error": null,
+          "valid": true,
+          "stop_reason": "stop",
+          "scores": {
+            "vendor": true,
+            "date": true,
+            "total": true,
+            "currency": true
+          },
+          "all_correct": true,
+          "predicted": {
+            "vendor": "مطعم أبو حسن للمشويات",
+            "date": "2026-11-15",
+            "total": 378.0,
+            "currency": "EGP"
+          },
+          "latency_seconds": 4.01,
+          "output_tokens": 51,
+          "eval_seconds": 2.063
+        },
+        {
+          "id": 3,
+          "language": "mixed",
+          "error": null,
+          "valid": true,
+          "stop_reason": "stop",
+          "scores": {
+            "vendor": true,
+            "date": true,
+            "total": true,
+            "currency": true
+          },
+          "all_correct": true,
+          "predicted": {
+            "vendor": "مكتبة النيل",
+            "date": "2026-11-07",
+            "total": 1250.0,
+            "currency": "EGP"
+          },
+          "latency_seconds": 3.5,
+          "output_tokens": 48,
+          "eval_seconds": 2.041
+        },
+        {
+          "id": 4,
+          "language": "en",
+          "error": null,
+          "valid": true,
+          "stop_reason": "stop",
+          "scores": {
+            "vendor": true,
+            "date": true,
+            "total": true,
+            "currency": true
+          },
+          "all_correct": true,
+          "predicted": {
+            "vendor": "Cafe Latte House",
+            "date": "2026-11-09",
+            "total": 96.0,
+            "currency": "EGP"
+          },
+          "latency_seconds": 3.07,
+          "output_tokens": 46,
+          "eval_seconds": 1.854
+        },
+        {
+          "id": 5,
+          "language": "ar",
+          "error": null,
+          "valid": true,
+          "stop_reason": "stop",
+          "scores": {
+            "vendor": true,
+            "date": true,
+            "total": true,
+            "currency": true
+          },
+          "all_correct": true,
+          "predicted": {
+            "vendor": "صيدلية الشفاء",
+            "date": "2026-11-10",
+            "total": 198.0,
+            "currency": "EGP"
+          },
+          "latency_seconds": 3.15,
+          "output_tokens": 47,
+          "eval_seconds": 1.872
+        },
+        {
+          "id": 6,
+          "language": "en",
+          "error": null,
+          "valid": true,
+          "stop_reason": "stop",
+          "scores": {
+            "vendor": true,
+            "date": true,
+            "total": true,
+            "currency": true
+          },
+          "all_correct": true,
+          "predicted": {
+            "vendor": "HARBOR VIEW HOTEL",
+            "date": "2026-10-28",
+            "total": 1894.2,
+            "currency": "AED"
+          },
+          "latency_seconds": 4.06,
+          "output_tokens": 51,
+          "eval_seconds": 2.128
+        },
+        {
+          "id": 7,
+          "language": "mixed",
+          "error": null,
+          "valid": true,
+          "stop_reason": "stop",
+          "scores": {
+            "vendor": false,
+            "date": true,
+            "total": true,
+            "currency": true
+          },
+          "all_correct": false,
+          "predicted": {
+            "vendor": "SUPER M4RKET EL-SALAM",
+            "date": "2026-11-18",
+            "total": 215.75,
+            "currency": "EGP"
+          },
+          "latency_seconds": 3.77,
+          "output_tokens": 54,
+          "eval_seconds": 2.286
+        },
+        {
+          "id": 8,
+          "language": "ar",
+          "error": null,
+          "valid": true,
+          "stop_reason": "stop",
+          "scores": {
+            "vendor": true,
+            "date": true,
+            "total": true,
+            "currency": true
+          },
+          "all_correct": true,
+          "predicted": {
+            "vendor": "محطة وقود الأمل",
+            "date": "2026-11-21",
+            "total": 532.5,
+            "currency": "EGP"
+          },
+          "latency_seconds": 3.12,
+          "output_tokens": 49,
+          "eval_seconds": 1.96
+        },
+        {
+          "id": 9,
+          "language": "en",
+          "error": null,
+          "valid": true,
+          "stop_reason": "stop",
+          "scores": {
+            "vendor": true,
+            "date": true,
+            "total": true,
+            "currency": true
+          },
+          "all_correct": true,
+          "predicted": {
+            "vendor": "AL BUSTAN RESTAURANT",
+            "date": "2026-09-14",
+            "total": 281.75,
+            "currency": "SAR"
+          },
+          "latency_seconds": 3.62,
+          "output_tokens": 53,
+          "eval_seconds": 2.288
+        },
+        {
+          "id": 10,
+          "language": "en",
+          "error": null,
+          "valid": true,
+          "stop_reason": "stop",
+          "scores": {
+            "vendor": true,
+            "date": true,
+            "total": true,
+            "currency": true
+          },
+          "all_correct": true,
+          "predicted": {
+            "vendor": "CloudNest Hosting Inc.",
+            "date": "2026-10-03",
+            "total": 49.99,
+            "currency": "USD"
+          },
+          "latency_seconds": 3.15,
+          "output_tokens": 48,
+          "eval_seconds": 1.967
+        },
+        {
+          "id": 11,
+          "language": "mixed",
+          "error": null,
+          "valid": true,
+          "stop_reason": "stop",
+          "scores": {
+            "vendor": false,
+            "date": true,
+            "total": true,
+            "currency": true
+          },
+          "all_correct": false,
+          "predicted": {
+            "vendor": "KITCHEN CORNER | ركن المطبخ",
+            "date": "2026-11-05",
+            "total": 957.6,
+            "currency": "EGP"
+          },
+          "latency_seconds": 3.86,
+          "output_tokens": 55,
+          "eval_seconds": 2.318
+        },
+        {
+          "id": 12,
+          "language": "ar",
+          "error": null,
+          "valid": true,
+          "stop_reason": "stop",
+          "scores": {
+            "vendor": true,
+            "date": true,
+            "total": true,
+            "currency": true
+          },
+          "all_correct": true,
+          "predicted": {
+            "vendor": "تاكسي العاصمة",
+            "date": "2026-04-03",
+            "total": 95.0,
+            "currency": "EGP"
+          },
+          "latency_seconds": 2.79,
+          "output_tokens": 45,
+          "eval_seconds": 1.798
+        },
+        {
+          "id": 13,
+          "language": "en",
+          "error": null,
+          "valid": true,
+          "stop_reason": "stop",
+          "scores": {
+            "vendor": true,
+            "date": true,
+            "total": true,
+            "currency": true
+          },
+          "all_correct": true,
+          "predicted": {
+            "vendor": "QUICK PRINT CENTER",
+            "date": "2026-11-20",
+            "total": 64.0,
+            "currency": "EGP"
+          },
+          "latency_seconds": 2.85,
+          "output_tokens": 45,
+          "eval_seconds": 1.786
+        },
+        {
+          "id": 14,
+          "language": "mixed",
+          "error": null,
+          "valid": true,
+          "stop_reason": "stop",
+          "scores": {
+            "vendor": true,
+            "date": true,
+            "total": true,
+            "currency": true
+          },
+          "all_correct": true,
+          "predicted": {
+            "vendor": "معرض النور للأثاث",
+            "date": "2026-11-12",
+            "total": 15500.0,
+            "currency": "EGP"
+          },
+          "latency_seconds": 3.91,
+          "output_tokens": 51,
+          "eval_seconds": 2.149
+        },
+        {
+          "id": 15,
+          "language": "en",
+          "error": null,
+          "valid": true,
+          "stop_reason": "stop",
+          "scores": {
+            "vendor": false,
+            "date": true,
+            "total": true,
+            "currency": true
+          },
+          "all_correct": false,
+          "predicted": {
+            "vendor": "BEAN ST0P K1OSK",
+            "date": "2026-11-25",
+            "total": 58.0,
+            "currency": "EGP"
+          },
+          "latency_seconds": 3.02,
+          "output_tokens": 50,
+          "eval_seconds": 2.073
+        }
+      ]
+    },
+    {
+      "summary": {
+        "workers": 2,
+        "total_seconds": 49.88,
+        "seconds_per_receipt": 3.33,
+        "avg_latency_seconds": 6.44,
+        "tokens_per_second_per_request": 23.3,
+        "tokens_per_second_total": 14.9,
+        "accuracy": {
+          "vendor": 80.0,
+          "date": 100.0,
+          "total": 100.0,
+          "currency": 100.0
+        },
+        "all_correct": 80.0,
+        "errors": 0
+      },
+      "results": [
+        {
+          "id": 1,
+          "language": "en",
+          "error": null,
+          "valid": true,
+          "stop_reason": "stop",
+          "scores": {
+            "vendor": true,
+            "date": true,
+            "total": true,
+            "currency": true
+          },
+          "all_correct": true,
+          "predicted": {
+            "vendor": "GREEN BASKET MARKET",
+            "date": "2026-11-02",
+            "total": 487.35,
+            "currency": "EGP"
+          },
+          "latency_seconds": 6.62,
+          "output_tokens": 51,
+          "eval_seconds": 2.13
+        },
+        {
+          "id": 2,
+          "language": "ar",
+          "error": null,
+          "valid": true,
+          "stop_reason": "stop",
+          "scores": {
+            "vendor": true,
+            "date": true,
+            "total": true,
+            "currency": true
+          },
+          "all_correct": true,
+          "predicted": {
+            "vendor": "مطعم أبو حسن للمشويات",
+            "date": "2026-11-15",
+            "total": 378.0,
+            "currency": "EGP"
+          },
+          "latency_seconds": 4.42,
+          "output_tokens": 51,
+          "eval_seconds": 2.1
+        },
+        {
+          "id": 3,
+          "language": "mixed",
+          "error": null,
+          "valid": true,
+          "stop_reason": "stop",
+          "scores": {
+            "vendor": true,
+            "date": true,
+            "total": true,
+            "currency": true
+          },
+          "all_correct": true,
+          "predicted": {
+            "vendor": "مكتبة النيل",
+            "date": "2026-11-07",
+            "total": 1250.0,
+            "currency": "EGP"
+          },
+          "latency_seconds": 4.25,
+          "output_tokens": 48,
+          "eval_seconds": 1.985
+        },
+        {
+          "id": 4,
+          "language": "en",
+          "error": null,
+          "valid": true,
+          "stop_reason": "stop",
+          "scores": {
+            "vendor": true,
+            "date": true,
+            "total": true,
+            "currency": true
+          },
+          "all_correct": true,
+          "predicted": {
+            "vendor": "Cafe Latte House",
+            "date": "2026-11-09",
+            "total": 96.0,
+            "currency": "EGP"
+          },
+          "latency_seconds": 5.01,
+          "output_tokens": 46,
+          "eval_seconds": 1.896
+        },
+        {
+          "id": 5,
+          "language": "ar",
+          "error": null,
+          "valid": true,
+          "stop_reason": "stop",
+          "scores": {
+            "vendor": true,
+            "date": true,
+            "total": true,
+            "currency": true
+          },
+          "all_correct": true,
+          "predicted": {
+            "vendor": "صيدلية الشفاء",
+            "date": "2026-11-10",
+            "total": 198.0,
+            "currency": "EGP"
+          },
+          "latency_seconds": 6.07,
+          "output_tokens": 47,
+          "eval_seconds": 1.944
+        },
+        {
+          "id": 6,
+          "language": "en",
+          "error": null,
+          "valid": true,
+          "stop_reason": "stop",
+          "scores": {
+            "vendor": true,
+            "date": true,
+            "total": true,
+            "currency": true
+          },
+          "all_correct": true,
+          "predicted": {
+            "vendor": "HARBOR VIEW HOTEL",
+            "date": "2026-10-28",
+            "total": 1894.2,
+            "currency": "AED"
+          },
+          "latency_seconds": 7.22,
+          "output_tokens": 51,
+          "eval_seconds": 2.077
+        },
+        {
+          "id": 7,
+          "language": "mixed",
+          "error": null,
+          "valid": true,
+          "stop_reason": "stop",
+          "scores": {
+            "vendor": false,
+            "date": true,
+            "total": true,
+            "currency": true
+          },
+          "all_correct": false,
+          "predicted": {
+            "vendor": "SUPER M4RKET EL-SALAM",
+            "date": "2026-11-18",
+            "total": 215.75,
+            "currency": "EGP"
+          },
+          "latency_seconds": 6.64,
+          "output_tokens": 54,
+          "eval_seconds": 2.48
+        },
+        {
+          "id": 8,
+          "language": "ar",
+          "error": null,
+          "valid": true,
+          "stop_reason": "stop",
+          "scores": {
+            "vendor": true,
+            "date": true,
+            "total": true,
+            "currency": true
+          },
+          "all_correct": true,
+          "predicted": {
+            "vendor": "محطة وقود الأمل",
+            "date": "2026-11-21",
+            "total": 532.5,
+            "currency": "EGP"
+          },
+          "latency_seconds": 6.08,
+          "output_tokens": 49,
+          "eval_seconds": 2.123
+        },
+        {
+          "id": 9,
+          "language": "en",
+          "error": null,
+          "valid": true,
+          "stop_reason": "stop",
+          "scores": {
+            "vendor": true,
+            "date": true,
+            "total": true,
+            "currency": true
+          },
+          "all_correct": true,
+          "predicted": {
+            "vendor": "AL BUSTAN RESTAURANT",
+            "date": "2026-09-14",
+            "total": 281.75,
+            "currency": "SAR"
+          },
+          "latency_seconds": 7.31,
+          "output_tokens": 53,
+          "eval_seconds": 2.285
+        },
+        {
+          "id": 10,
+          "language": "en",
+          "error": null,
+          "valid": true,
+          "stop_reason": "stop",
+          "scores": {
+            "vendor": true,
+            "date": true,
+            "total": true,
+            "currency": true
+          },
+          "all_correct": true,
+          "predicted": {
+            "vendor": "CloudNest Hosting Inc.",
+            "date": "2026-10-03",
+            "total": 49.99,
+            "currency": "USD"
+          },
+          "latency_seconds": 7.29,
+          "output_tokens": 48,
+          "eval_seconds": 2.153
+        },
+        {
+          "id": 11,
+          "language": "mixed",
+          "error": null,
+          "valid": true,
+          "stop_reason": "stop",
+          "scores": {
+            "vendor": false,
+            "date": true,
+            "total": true,
+            "currency": true
+          },
+          "all_correct": false,
+          "predicted": {
+            "vendor": "KITCHEN CORNER | ركن المطبخ",
+            "date": "2026-11-05",
+            "total": 957.6,
+            "currency": "EGP"
+          },
+          "latency_seconds": 7.66,
+          "output_tokens": 55,
+          "eval_seconds": 2.486
+        },
+        {
+          "id": 12,
+          "language": "ar",
+          "error": null,
+          "valid": true,
+          "stop_reason": "stop",
+          "scores": {
+            "vendor": true,
+            "date": true,
+            "total": true,
+            "currency": true
+          },
+          "all_correct": true,
+          "predicted": {
+            "vendor": "تاكسي العاصمة",
+            "date": "2026-04-03",
+            "total": 95.0,
+            "currency": "EGP"
+          },
+          "latency_seconds": 7.19,
+          "output_tokens": 45,
+          "eval_seconds": 1.91
+        },
+        {
+          "id": 13,
+          "language": "en",
+          "error": null,
+          "valid": true,
+          "stop_reason": "stop",
+          "scores": {
+            "vendor": true,
+            "date": true,
+            "total": true,
+            "currency": true
+          },
+          "all_correct": true,
+          "predicted": {
+            "vendor": "QUICK PRINT CENTER",
+            "date": "2026-11-20",
+            "total": 64.0,
+            "currency": "EGP"
+          },
+          "latency_seconds": 6.28,
+          "output_tokens": 45,
+          "eval_seconds": 1.996
+        },
+        {
+          "id": 14,
+          "language": "mixed",
+          "error": null,
+          "valid": true,
+          "stop_reason": "stop",
+          "scores": {
+            "vendor": true,
+            "date": true,
+            "total": true,
+            "currency": true
+          },
+          "all_correct": true,
+          "predicted": {
+            "vendor": "معرض النور للأثاث",
+            "date": "2026-11-12",
+            "total": 15500.0,
+            "currency": "EGP"
+          },
+          "latency_seconds": 7.39,
+          "output_tokens": 51,
+          "eval_seconds": 2.216
+        },
+        {
+          "id": 15,
+          "language": "en",
+          "error": null,
+          "valid": true,
+          "stop_reason": "stop",
+          "scores": {
+            "vendor": false,
+            "date": true,
+            "total": true,
+            "currency": true
+          },
+          "all_correct": false,
+          "predicted": {
+            "vendor": "BEAN ST0P K1OSK",
+            "date": "2026-11-25",
+            "total": 58.0,
+            "currency": "EGP"
+          },
+          "latency_seconds": 7.23,
+          "output_tokens": 50,
+          "eval_seconds": 2.136
+        }
+      ]
+    },
+    {
+      "summary": {
+        "workers": 4,
+        "total_seconds": 52.13,
+        "seconds_per_receipt": 3.48,
+        "avg_latency_seconds": 12.59,
+        "tokens_per_second_per_request": 23.3,
+        "tokens_per_second_total": 14.3,
+        "accuracy": {
+          "vendor": 80.0,
+          "date": 100.0,
+          "total": 100.0,
+          "currency": 100.0
+        },
+        "all_correct": 80.0,
+        "errors": 0
+      },
+      "results": [
+        {
+          "id": 1,
+          "language": "en",
+          "error": null,
+          "valid": true,
+          "stop_reason": "stop",
+          "scores": {
+            "vendor": true,
+            "date": true,
+            "total": true,
+            "currency": true
+          },
+          "all_correct": true,
+          "predicted": {
+            "vendor": "GREEN BASKET MARKET",
+            "date": "2026-11-02",
+            "total": 487.35,
+            "currency": "EGP"
+          },
+          "latency_seconds": 7.17,
+          "output_tokens": 51,
+          "eval_seconds": 2.23
+        },
+        {
+          "id": 2,
+          "language": "ar",
+          "error": null,
+          "valid": true,
+          "stop_reason": "stop",
+          "scores": {
+            "vendor": true,
+            "date": true,
+            "total": true,
+            "currency": true
+          },
+          "all_correct": true,
+          "predicted": {
+            "vendor": "مطعم أبو حسن للمشويات",
+            "date": "2026-11-15",
+            "total": 378.0,
+            "currency": "EGP"
+          },
+          "latency_seconds": 4.87,
+          "output_tokens": 51,
+          "eval_seconds": 2.2
+        },
+        {
+          "id": 3,
+          "language": "mixed",
+          "error": null,
+          "valid": true,
+          "stop_reason": "stop",
+          "scores": {
+            "vendor": true,
+            "date": true,
+            "total": true,
+            "currency": true
+          },
+          "all_correct": true,
+          "predicted": {
+            "vendor": "مكتبة النيل",
+            "date": "2026-11-07",
+            "total": 1250.0,
+            "currency": "EGP"
+          },
+          "latency_seconds": 14.14,
+          "output_tokens": 48,
+          "eval_seconds": 2.064
+        },
+        {
+          "id": 4,
+          "language": "en",
+          "error": null,
+          "valid": true,
+          "stop_reason": "stop",
+          "scores": {
+            "vendor": true,
+            "date": true,
+            "total": true,
+            "currency": true
+          },
+          "all_correct": true,
+          "predicted": {
+            "vendor": "Cafe Latte House",
+            "date": "2026-11-09",
+            "total": 96.0,
+            "currency": "EGP"
+          },
+          "latency_seconds": 10.4,
+          "output_tokens": 46,
+          "eval_seconds": 1.983
+        },
+        {
+          "id": 5,
+          "language": "ar",
+          "error": null,
+          "valid": true,
+          "stop_reason": "stop",
+          "scores": {
+            "vendor": true,
+            "date": true,
+            "total": true,
+            "currency": true
+          },
+          "all_correct": true,
+          "predicted": {
+            "vendor": "صيدلية الشفاء",
+            "date": "2026-11-10",
+            "total": 198.0,
+            "currency": "EGP"
+          },
+          "latency_seconds": 12.73,
+          "output_tokens": 47,
+          "eval_seconds": 2.013
+        },
+        {
+          "id": 6,
+          "language": "en",
+          "error": null,
+          "valid": true,
+          "stop_reason": "stop",
+          "scores": {
+            "vendor": true,
+            "date": true,
+            "total": true,
+            "currency": true
+          },
+          "all_correct": true,
+          "predicted": {
+            "vendor": "HARBOR VIEW HOTEL",
+            "date": "2026-10-28",
+            "total": 1894.2,
+            "currency": "AED"
+          },
+          "latency_seconds": 14.98,
+          "output_tokens": 51,
+          "eval_seconds": 2.261
+        },
+        {
+          "id": 7,
+          "language": "mixed",
+          "error": null,
+          "valid": true,
+          "stop_reason": "stop",
+          "scores": {
+            "vendor": false,
+            "date": true,
+            "total": true,
+            "currency": true
+          },
+          "all_correct": false,
+          "predicted": {
+            "vendor": "SUPER M4RKET EL-SALAM",
+            "date": "2026-11-18",
+            "total": 215.75,
+            "currency": "EGP"
+          },
+          "latency_seconds": 14.16,
+          "output_tokens": 54,
+          "eval_seconds": 2.338
+        },
+        {
+          "id": 8,
+          "language": "ar",
+          "error": null,
+          "valid": true,
+          "stop_reason": "stop",
+          "scores": {
+            "vendor": true,
+            "date": true,
+            "total": true,
+            "currency": true
+          },
+          "all_correct": true,
+          "predicted": {
+            "vendor": "محطة وقود الأمل",
+            "date": "2026-11-21",
+            "total": 532.5,
+            "currency": "EGP"
+          },
+          "latency_seconds": 13.9,
+          "output_tokens": 49,
+          "eval_seconds": 2.142
+        },
+        {
+          "id": 9,
+          "language": "en",
+          "error": null,
+          "valid": true,
+          "stop_reason": "stop",
+          "scores": {
+            "vendor": true,
+            "date": true,
+            "total": true,
+            "currency": true
+          },
+          "all_correct": true,
+          "predicted": {
+            "vendor": "AL BUSTAN RESTAURANT",
+            "date": "2026-09-14",
+            "total": 281.75,
+            "currency": "SAR"
+          },
+          "latency_seconds": 14.29,
+          "output_tokens": 53,
+          "eval_seconds": 2.284
+        },
+        {
+          "id": 10,
+          "language": "en",
+          "error": null,
+          "valid": true,
+          "stop_reason": "stop",
+          "scores": {
+            "vendor": true,
+            "date": true,
+            "total": true,
+            "currency": true
+          },
+          "all_correct": true,
+          "predicted": {
+            "vendor": "CloudNest Hosting Inc.",
+            "date": "2026-10-03",
+            "total": 49.99,
+            "currency": "USD"
+          },
+          "latency_seconds": 13.19,
+          "output_tokens": 48,
+          "eval_seconds": 2.065
+        },
+        {
+          "id": 11,
+          "language": "mixed",
+          "error": null,
+          "valid": true,
+          "stop_reason": "stop",
+          "scores": {
+            "vendor": false,
+            "date": true,
+            "total": true,
+            "currency": true
+          },
+          "all_correct": false,
+          "predicted": {
+            "vendor": "KITCHEN CORNER | ركن المطبخ",
+            "date": "2026-11-05",
+            "total": 957.6,
+            "currency": "EGP"
+          },
+          "latency_seconds": 14.77,
+          "output_tokens": 55,
+          "eval_seconds": 2.351
+        },
+        {
+          "id": 12,
+          "language": "ar",
+          "error": null,
+          "valid": true,
+          "stop_reason": "stop",
+          "scores": {
+            "vendor": true,
+            "date": true,
+            "total": true,
+            "currency": true
+          },
+          "all_correct": true,
+          "predicted": {
+            "vendor": "تاكسي العاصمة",
+            "date": "2026-04-03",
+            "total": 95.0,
+            "currency": "EGP"
+          },
+          "latency_seconds": 14.21,
+          "output_tokens": 45,
+          "eval_seconds": 1.861
+        },
+        {
+          "id": 13,
+          "language": "en",
+          "error": null,
+          "valid": true,
+          "stop_reason": "stop",
+          "scores": {
+            "vendor": true,
+            "date": true,
+            "total": true,
+            "currency": true
+          },
+          "all_correct": true,
+          "predicted": {
+            "vendor": "QUICK PRINT CENTER",
+            "date": "2026-11-20",
+            "total": 64.0,
+            "currency": "EGP"
+          },
+          "latency_seconds": 13.42,
+          "output_tokens": 45,
+          "eval_seconds": 1.909
+        },
+        {
+          "id": 14,
+          "language": "mixed",
+          "error": null,
+          "valid": true,
+          "stop_reason": "stop",
+          "scores": {
+            "vendor": true,
+            "date": true,
+            "total": true,
+            "currency": true
+          },
+          "all_correct": true,
+          "predicted": {
+            "vendor": "معرض النور للأثاث",
+            "date": "2026-11-12",
+            "total": 15500.0,
+            "currency": "EGP"
+          },
+          "latency_seconds": 13.84,
+          "output_tokens": 51,
+          "eval_seconds": 2.128
+        },
+        {
+          "id": 15,
+          "language": "en",
+          "error": null,
+          "valid": true,
+          "stop_reason": "stop",
+          "scores": {
+            "vendor": false,
+            "date": true,
+            "total": true,
+            "currency": true
+          },
+          "all_correct": false,
+          "predicted": {
+            "vendor": "BEAN ST0P K1OSK",
+            "date": "2026-11-25",
+            "total": 58.0,
+            "currency": "EGP"
+          },
+          "latency_seconds": 12.79,
+          "output_tokens": 50,
+          "eval_seconds": 2.095
+        }
+      ]
+    },
+    {
+      "summary": {
+        "workers": 8,
+        "total_seconds": 50.88,
+        "seconds_per_receipt": 3.39,
+        "avg_latency_seconds": 21.02,
+        "tokens_per_second_per_request": 23.7,
+        "tokens_per_second_total": 14.6,
+        "accuracy": {
+          "vendor": 80.0,
+          "date": 100.0,
+          "total": 100.0,
+          "currency": 100.0
+        },
+        "all_correct": 80.0,
+        "errors": 0
+      },
+      "results": [
+        {
+          "id": 1,
+          "language": "en",
+          "error": null,
+          "valid": true,
+          "stop_reason": "stop",
+          "scores": {
+            "vendor": true,
+            "date": true,
+            "total": true,
+            "currency": true
+          },
+          "all_correct": true,
+          "predicted": {
+            "vendor": "GREEN BASKET MARKET",
+            "date": "2026-11-02",
+            "total": 487.35,
+            "currency": "EGP"
+          },
+          "latency_seconds": 4.62,
+          "output_tokens": 51,
+          "eval_seconds": 2.163
+        },
+        {
+          "id": 2,
+          "language": "ar",
+          "error": null,
+          "valid": true,
+          "stop_reason": "stop",
+          "scores": {
+            "vendor": true,
+            "date": true,
+            "total": true,
+            "currency": true
+          },
+          "all_correct": true,
+          "predicted": {
+            "vendor": "مطعم أبو حسن للمشويات",
+            "date": "2026-11-15",
+            "total": 378.0,
+            "currency": "EGP"
+          },
+          "latency_seconds": 6.86,
+          "output_tokens": 51,
+          "eval_seconds": 2.172
+        },
+        {
+          "id": 3,
+          "language": "mixed",
+          "error": null,
+          "valid": true,
+          "stop_reason": "stop",
+          "scores": {
+            "vendor": true,
+            "date": true,
+            "total": true,
+            "currency": true
+          },
+          "all_correct": true,
+          "predicted": {
+            "vendor": "مكتبة النيل",
+            "date": "2026-11-07",
+            "total": 1250.0,
+            "currency": "EGP"
+          },
+          "latency_seconds": 13.76,
+          "output_tokens": 48,
+          "eval_seconds": 2.001
+        },
+        {
+          "id": 4,
+          "language": "en",
+          "error": null,
+          "valid": true,
+          "stop_reason": "stop",
+          "scores": {
+            "vendor": true,
+            "date": true,
+            "total": true,
+            "currency": true
+          },
+          "all_correct": true,
+          "predicted": {
+            "vendor": "Cafe Latte House",
+            "date": "2026-11-09",
+            "total": 96.0,
+            "currency": "EGP"
+          },
+          "latency_seconds": 10.1,
+          "output_tokens": 46,
+          "eval_seconds": 1.943
+        },
+        {
+          "id": 5,
+          "language": "ar",
+          "error": null,
+          "valid": true,
+          "stop_reason": "stop",
+          "scores": {
+            "vendor": true,
+            "date": true,
+            "total": true,
+            "currency": true
+          },
+          "all_correct": true,
+          "predicted": {
+            "vendor": "صيدلية الشفاء",
+            "date": "2026-11-10",
+            "total": 198.0,
+            "currency": "EGP"
+          },
+          "latency_seconds": 17.15,
+          "output_tokens": 47,
+          "eval_seconds": 1.989
+        },
+        {
+          "id": 6,
+          "language": "en",
+          "error": null,
+          "valid": true,
+          "stop_reason": "stop",
+          "scores": {
+            "vendor": true,
+            "date": true,
+            "total": true,
+            "currency": true
+          },
+          "all_correct": true,
+          "predicted": {
+            "vendor": "HARBOR VIEW HOTEL",
+            "date": "2026-10-28",
+            "total": 1894.2,
+            "currency": "AED"
+          },
+          "latency_seconds": 28.48,
+          "output_tokens": 51,
+          "eval_seconds": 2.124
+        },
+        {
+          "id": 7,
+          "language": "mixed",
+          "error": null,
+          "valid": true,
+          "stop_reason": "stop",
+          "scores": {
+            "vendor": false,
+            "date": true,
+            "total": true,
+            "currency": true
+          },
+          "all_correct": false,
+          "predicted": {
+            "vendor": "SUPER M4RKET EL-SALAM",
+            "date": "2026-11-18",
+            "total": 215.75,
+            "currency": "EGP"
+          },
+          "latency_seconds": 20.8,
+          "output_tokens": 54,
+          "eval_seconds": 2.242
+        },
+        {
+          "id": 8,
+          "language": "ar",
+          "error": null,
+          "valid": true,
+          "stop_reason": "stop",
+          "scores": {
+            "vendor": true,
+            "date": true,
+            "total": true,
+            "currency": true
+          },
+          "all_correct": true,
+          "predicted": {
+            "vendor": "محطة وقود الأمل",
+            "date": "2026-11-21",
+            "total": 532.5,
+            "currency": "EGP"
+          },
+          "latency_seconds": 24.15,
+          "output_tokens": 49,
+          "eval_seconds": 2.124
+        },
+        {
+          "id": 9,
+          "language": "en",
+          "error": null,
+          "valid": true,
+          "stop_reason": "stop",
+          "scores": {
+            "vendor": true,
+            "date": true,
+            "total": true,
+            "currency": true
+          },
+          "all_correct": true,
+          "predicted": {
+            "vendor": "AL BUSTAN RESTAURANT",
+            "date": "2026-09-14",
+            "total": 281.75,
+            "currency": "SAR"
+          },
+          "latency_seconds": 26.19,
+          "output_tokens": 53,
+          "eval_seconds": 2.261
+        },
+        {
+          "id": 10,
+          "language": "en",
+          "error": null,
+          "valid": true,
+          "stop_reason": "stop",
+          "scores": {
+            "vendor": true,
+            "date": true,
+            "total": true,
+            "currency": true
+          },
+          "all_correct": true,
+          "predicted": {
+            "vendor": "CloudNest Hosting Inc.",
+            "date": "2026-10-03",
+            "total": 49.99,
+            "currency": "USD"
+          },
+          "latency_seconds": 27.24,
+          "output_tokens": 48,
+          "eval_seconds": 2.038
+        },
+        {
+          "id": 11,
+          "language": "mixed",
+          "error": null,
+          "valid": true,
+          "stop_reason": "stop",
+          "scores": {
+            "vendor": false,
+            "date": true,
+            "total": true,
+            "currency": true
+          },
+          "all_correct": false,
+          "predicted": {
+            "vendor": "KITCHEN CORNER | ركن المطبخ",
+            "date": "2026-11-05",
+            "total": 957.6,
+            "currency": "EGP"
+          },
+          "latency_seconds": 28.0,
+          "output_tokens": 55,
+          "eval_seconds": 2.358
+        },
+        {
+          "id": 12,
+          "language": "ar",
+          "error": null,
+          "valid": true,
+          "stop_reason": "stop",
+          "scores": {
+            "vendor": true,
+            "date": true,
+            "total": true,
+            "currency": true
+          },
+          "all_correct": true,
+          "predicted": {
+            "vendor": "تاكسي العاصمة",
+            "date": "2026-04-03",
+            "total": 95.0,
+            "currency": "EGP"
+          },
+          "latency_seconds": 27.26,
+          "output_tokens": 45,
+          "eval_seconds": 1.893
+        },
+        {
+          "id": 13,
+          "language": "en",
+          "error": null,
+          "valid": true,
+          "stop_reason": "stop",
+          "scores": {
+            "vendor": true,
+            "date": true,
+            "total": true,
+            "currency": true
+          },
+          "all_correct": true,
+          "predicted": {
+            "vendor": "QUICK PRINT CENTER",
+            "date": "2026-11-20",
+            "total": 64.0,
+            "currency": "EGP"
+          },
+          "latency_seconds": 26.87,
+          "output_tokens": 45,
+          "eval_seconds": 1.859
+        },
+        {
+          "id": 14,
+          "language": "mixed",
+          "error": null,
+          "valid": true,
+          "stop_reason": "stop",
+          "scores": {
+            "vendor": true,
+            "date": true,
+            "total": true,
+            "currency": true
+          },
+          "all_correct": true,
+          "predicted": {
+            "vendor": "معرض النور للأثاث",
+            "date": "2026-11-12",
+            "total": 15500.0,
+            "currency": "EGP"
+          },
+          "latency_seconds": 27.1,
+          "output_tokens": 51,
+          "eval_seconds": 2.139
+        },
+        {
+          "id": 15,
+          "language": "en",
+          "error": null,
+          "valid": true,
+          "stop_reason": "stop",
+          "scores": {
+            "vendor": false,
+            "date": true,
+            "total": true,
+            "currency": true
+          },
+          "all_correct": false,
+          "predicted": {
+            "vendor": "BEAN ST0P K1OSK",
+            "date": "2026-11-25",
+            "total": 58.0,
+            "currency": "EGP"
+          },
+          "latency_seconds": 26.73,
+          "output_tokens": 50,
+          "eval_seconds": 2.105
+        }
+      ]
+    }
+  ]
+}

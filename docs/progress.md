@@ -34,7 +34,15 @@
     - **الـ SDK:** `AnthropicProvider(max_retries=...)`: على port 1، `2` ← 7.4 ث و `0` ← 2.0 ث (run المساعد). والـ `temperature` بقى في `extra_body`.
     - **إجابات الـ PR:** retries فوق retries الـ SDK = 9 requests لكل نداء و retry storm وقت الـ outage، فالـ retries في طبقة واحدة بس. والـ stream مايتعادش في النص، لأن الجزء اللي اتبعت للمستخدم مايترجعش، والـ generator أصلاً بيرجع قبل أي error.
     - التفاصيل في `observations.md`.
-- **الجاي:** **Task 7** (Async: الإيصالات بالتوازي) في session جديدة.
+  - ✅ **Task 7 (2026-12-17، لاب الشركة، Ollama 0.32.6): Async بالتوازي.**
+    - **الكود:** `experiments/async_eval.py`: `httpx.AsyncClient` واحد على `/api/chat`، و `run_with_queue` (producer + N consumers + `None` sentinel لكل worker، والنتايج في `results[index]`)، وإيصال فاشل بيتسجّل فشل ومايوقفش الباقي. و `test_async_eval.py` (6 tests بـ `httpx.MockTransport`، من غير Ollama).
+    - **بالـ default (`OLLAMA_NUM_PARALLEL=1`):** 1 و 2 و 4 و 8 workers كلهم **~50 ث**، والـ tok/s للـ request ثابت ~24، والـ LAT بيتضاعف. يعني Ollama بيخدم واحد في المرة والباقي في الـ queue.
+    - **بـ `NUM_PARALLEL=4` (run المساعد، server مؤقت):** 4 workers = **28.7 ث** (−42%، 1.7×)، والـ tok/s للـ request وقع من 24.4 لـ 9.1، والكلي زاد من 15.0 لـ 25.9، والـ memory من 2.2 لـ 2.7 GB. و 8 workers زي 4.
+    - **الدقة:** نفس الإجابات بالظبط في كل الـ runs. date و total 100%، و all correct 80% (Step 03: 73.3%، والفرق إيصال 9 اتصلّح بالـ `Literal` بتاع الـ currency).
+    - **إجابات الـ PR:** على الـ CPU الشغل CPU-bound، والـ async لوحده مابيسرّعش. ومع Claude (I/O-bound)، الـ ramp limits هي اللي بتحدد عدد الـ workers (أبدأ بـ ~5 وأزوّد)، والـ Batches للـ backlog (−50% ومن غير ramp limits).
+    - **اتعلّمنا:** `SetEnvironmentVariable` مابيأثرش على Ollama اللي شغّال؛ لازم restart، والتأكيد من `server.log` (`OLLAMA_NUM_PARALLEL:N`).
+    - التفاصيل في `observations.md`.
+- **الجاي:** **Task 8** (الـ usage والتكلفة الحقيقية) في session جديدة.
 
 ## سجل الخطوات
 | الخطوة | المواد (notes + tasks) | شغلك (PR) | ملاحظات |
@@ -42,7 +50,7 @@
 | 01 — مقدمة | ✅ المصادر التلاتة اتشرحوا | ✅ اتعمله merge | خلصت ✅ |
 | 02 — الـ LLMs من منظور المستخدم | ✅ المصادر الأربعة اتشرحوا + التاسكات | ✅ اتعمله merge (`5bfdb1a`) | خلصت ✅ (Tasks 0–7 + Bonus) |
 | 03 — الموديلات والـ Providers | ✅ المصادر الخمسة اتشرحوا + التاسكات | ✅ اتعمله merge (`09c886e`، PR #9) | خلصت ✅ (Tasks 0–7، والـ Bonus اتساب) |
-| 04 — التعامل مع LLM APIs من Python | ✅ المصادر السبعة اتشرحوا + التاسكات (PR #10) | 🟡 Tasks 0–6 على `work/04-llm-apis` | التاسكات على Ollama (`/api/chat` و `/v1/messages`)، و Claude API في Bonus بس |
+| 04 — التعامل مع LLM APIs من Python | ✅ المصادر السبعة اتشرحوا + التاسكات (PR #10) | 🟡 Tasks 0–7 على `work/04-llm-apis` | التاسكات على Ollama (`/api/chat` و `/v1/messages`)، و Claude API في Bonus بس |
 
 ## البيئة
 - الأجهزة: الـ **desktop الشخصي** (i5-14600K، و 32 GB DDR5، ومن غير GPU منفصل، شوف `steps/03-models-and-providers/work/hardware.md`)، ولاب الشركة (من 2026-11-09). الاتنين Windows 11 + PyCharm.
