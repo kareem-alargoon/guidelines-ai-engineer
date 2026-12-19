@@ -16,7 +16,7 @@
 - **الهدف:** أسبوع لأسبوع ونص للخطوة، يعني ~3–4 شهور للباقي.
 
 ## 🧱 المشروع اللي بيكبر
-من Step 05 التاسكات بتتبني على **مشروع واحد** بتختاره في أول Step 05. مثال: assistant بيجاوب من documents شغلك. وكل خطوة بتضيف له حتة:
+من Step 05 التاسكات بتتبني على **مشروع واحد**: **مساعد المصاريف** (اتقرر 2026-12-19). الموظف بيرفع إيصال، والمساعد بيطلّع منه المورّد والتاريخ والإجمالي والعملة، ويجاوب على أسئلة زي "صرفت كام على التاكسي الشهر ده؟". والفكرة جاية من `steps/01-introduction/work/use_case.md`، والاستخراج اتقاس في Step 03 و 04. وكل خطوة بتضيف له حتة:
 - **05:** الـ prompts والحماية من الـ prompt injection.
 - **06:** الـ embeddings والتخزين.
 - **07:** البحث والإجابة من الـ documents (RAG).
@@ -37,7 +37,7 @@
 | ✅ | 02 | `step/02-llm-fundamentals` | الـ LLMs من منظور المستخدم | 📘 Ch.2 + Karpathy Deep Dive |
 | ✅ | 03 | `step/03-models-and-providers` | الموديلات والـ Providers (Cloud vs Local) | 📘 Ch.4 (Model Selection) + Ollama docs |
 | ✅ | 04 | `step/04-llm-apis` | التعامل مع LLM APIs من Python | Anthropic Course + docs |
-| ⬜ | 05 | `step/05-prompting-and-guardrails` | Prompt Engineering + الأمان والـ Guardrails | 📘 Ch.5 + Anthropic docs + OWASP |
+| 🟡 | 05 | `step/05-prompting-and-guardrails` | Prompt Engineering + الأمان والـ Guardrails | 📘 Ch.5 + Anthropic docs + OWASP |
 | ⬜ | 06 | `step/06-embeddings-and-vector-dbs` | Embeddings + Vector Databases | Simon Willison + pgvector |
 | ⬜ | 07 | `step/07-rag` | RAG (ومعاه الـ PDFs والصور) | 📘 Ch.6 + Contextual Retrieval |
 | ⬜ | 08 | `step/08-tools-and-agents` | Tool Use + AI Agents | Anthropic docs + Building Effective Agents + 📘 Ch.6 |
@@ -79,10 +79,10 @@
 - 📚 **Ollama API** + **[Anthropic compatibility](https://docs.ollama.com/api/anthropic-compatibility)**
 - 📚 **[httpx](https://www.python-httpx.org/)**، **[pydantic](https://docs.pydantic.dev/latest/)**، **[uv](https://docs.astral.sh/uv/)**، و 📰 **Real Python — [Async IO in Python](https://realpython.com/async-io-python/)**
 
-### 05 — Prompt Engineering + الأمان والـ Guardrails
+### 🟡 05 — Prompt Engineering + الأمان والـ Guardrails
 - ⭐ 📘 **Ch.5** — *Prompt Engineering*، كله ومعاه *Defensive Prompt Engineering*
-- ⭐ 📚 **[Anthropic — Prompt engineering overview](https://docs.claude.com/en/docs/build-with-claude/prompt-engineering/overview)** والصفحات اللي تحتها
-- ⭐ 📰 **[OWASP Top 10 for LLM Applications](https://genai.owasp.org/llm-top-10/)**: البنود اللي تخص تطبيق زي مشروعك بس
+- ⭐ 📚 **Anthropic — [Prompt engineering overview](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/overview)** + [Prompting best practices](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices) + [Mitigate jailbreaks and prompt injections](https://platform.claude.com/docs/en/test-and-evaluate/strengthen-guardrails/mitigate-jailbreaks)
+- ⭐ 📰 **[OWASP Top 10 for LLM Applications 2026](https://genai.owasp.org/top-10-for-llm-applications-2026/)**: LLM01، و LLM02، و LLM08، و LLM10
 - 📎 🎓 **Anthropic — *Prompt Engineering Interactive Tutorial***: تمرين لو عايز تتدرّب أكتر
 - 📎 📰 **Simon Willison — [Prompt injection series](https://simonwillison.net/series/prompt-injection/)**: أمثلة حقيقية لهجمات
 
