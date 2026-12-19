@@ -836,10 +836,11 @@ ok retry fail fail retry fail retry
 - **القرار:** `input_tokens` = **كل** الـ prompt في كل الـ providers (معنى Ollama، ونفس `StreamStats` بتاع Task 4، وده الرقم اللي بيملا الـ context window)، و `cached_input_tokens` = الجزء اللي اتقرا من الـ cache (default `0`).
 - **`llm_client.chat`:** `cached_input_tokens = prompt_eval_cached_count`. وفي REPL check: نفس الرسالة مرتين ← `19 / 0` وبعدين `19 / 18`.
 - **`parse_anthropic_message` (الـ `AnthropicProvider`) و `parse_messages_response` (Task 1):** `input_tokens = input + cache_read + cache_creation`، و `cached_input_tokens = cache_read`. أرقام Ollama الحقيقية على `/v1/messages` (`input 1`، و `cache_read 33`) بقت `34 / 33` بدل `1`.
+- **`stream_messages_sse` (Task 3، اتصلّح بعد الـ review):** كان بياخد `input_tokens` من `message_delta` لوحده، فعلى Ollama بيطلع `1` بدل `38` (1 + 37 cached). دلوقتي بيحتفظ بالـ 3 أرقام لوحدهم (`update_input_parts`) ويجمعهم في الآخر، زي `stream_with_sdk`. و test جديد بأرقام Ollama الحقيقية (`10` في `message_start`، و `1 + 37` في `message_delta` ← `38`)، و `test_streaming` بقى **17**. وفي live check: `Say hi` مرتين ← `31` و `31`.
 - **Bug اتمنع:** `experiments/structured_three_ways.py` (Task 5) كان بيجمع الـ cache بنفسه بعد `parse_anthropic_message`. بعد التغيير بقى بيتعدّ مرتين (`test_messages_input_tokens_include_cache_reads` طلّع 610 بدل 310)، فالسطر ده اتشال.
 
 ### 3. الـ tests
-كل الـ tests passed عند المتعلّم: `test_cost` **14** (كانوا 7)، و `test_providers` **37** (كانوا 35)، و `test_messages_raw` 11، و `test_structured_three_ways` 14، والباقيين زي ما هما.
+كل الـ tests passed عند المتعلّم: `test_cost` **14** (كانوا 7)، و `test_providers` **37** (كانوا 35)، و `test_streaming` **17** (كانوا 16، بعد الـ review)، و `test_messages_raw` 11، و `test_structured_three_ways` 14، والباقيين زي ما هما.
 
 | Test (`test_cost.py`) | الأرقام |
 |---|---|

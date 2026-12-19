@@ -123,6 +123,7 @@ def stream_messages_sse(messages: list[dict[str, str]], model: str = "qwen2.5:3b
     """Stream /v1/messages (SSE, parsed by hand) and yield each piece of text as it arrives.
 
     input_tokens from message_start, output_tokens and stop_reason from message_delta.
+    stats.input_tokens is the whole prompt (Task 8): new + read from the cache + written to it.
     Unknown event types (and ping) are ignored; an "error" event raises LLMError.
     """
     body = build_messages_body(messages, model, max_tokens, system)  # may raise LLMError: nothing sent yet
@@ -130,7 +131,9 @@ def stream_messages_sse(messages: list[dict[str, str]], model: str = "qwen2.5:3b
     headers = {"x-api-key": "ollama", "anthropic-version": ANTHROPIC_VERSION}  # local Ollama doesn't check the key
     start = time.perf_counter()
     ttft = None
-    input_tokens = output_tokens = 0
+    # Anthropic's input parts, kept apart while the events arrive and added up at the end (Task 8).
+    input_parts = {"input_tokens": 0, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0}
+    output_tokens = 0
     stop_reason = "unknown"
     try:
         with httpx.stream("POST", OLLAMA_URL + "/v1/messages", json=body, headers=headers,
@@ -142,8 +145,7 @@ def stream_messages_sse(messages: list[dict[str, str]], model: str = "qwen2.5:3b
             for event in parse_sse_lines(response.iter_lines()):
                 kind = event.get("type")
                 if kind == "message_start":
-                    usage = event.get("message", {}).get("usage", {})
-                    input_tokens = usage.get("input_tokens", input_tokens)
+                    update_input_parts(input_parts, event.get("message", {}).get("usage", {}))
                 elif kind == "content_block_delta":
                     delta = event.get("delta", {})
                     if delta.get("type") == "text_delta":  # thinking_delta, input_json_delta: not text
@@ -153,8 +155,9 @@ def stream_messages_sse(messages: list[dict[str, str]], model: str = "qwen2.5:3b
                 elif kind == "message_delta":
                     usage = event.get("usage", {})
                     output_tokens = usage.get("output_tokens", output_tokens)  # cumulative: last one wins
-                    # If message_delta also has input_tokens, it overwrites message_start's (PR question).
-                    input_tokens = usage.get("input_tokens", input_tokens)
+                    # If message_delta also has input numbers, they overwrite message_start's (PR question).
+                    # Ollama sends the real ones only here: input 1 + cache_read 37 (Task 3).
+                    update_input_parts(input_parts, usage)
                     stop_reason = event.get("delta", {}).get("stop_reason") or stop_reason
                 elif kind == "error":
                     error = event.get("error", {})
@@ -173,9 +176,19 @@ def stream_messages_sse(messages: list[dict[str, str]], model: str = "qwen2.5:3b
     if stats is not None:
         stats.ttft_seconds = ttft or 0.0
         stats.total_seconds = time.perf_counter() - start
-        stats.input_tokens = input_tokens
+        stats.input_tokens = sum(input_parts.values())  # the whole prompt, like stream_with_sdk
         stats.output_tokens = output_tokens
         stats.stop_reason = stop_reason
+
+
+def update_input_parts(parts: dict[str, int], usage: dict) -> None:
+    """Copy the input numbers a usage block has into parts; the ones it doesn't have stay. Pure: no network.
+
+    `or 0`: a field can be there with null (None) instead of a number.
+    """
+    for key in parts:
+        if key in usage:
+            parts[key] = usage[key] or 0
 
 
 def stream_with_sdk(client: anthropic.Anthropic, messages: list[dict[str, str]], model: str = "qwen2.5:3b",

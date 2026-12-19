@@ -167,6 +167,27 @@ def test_sse_stream_ignores_unknown_events_and_fills_stats():
     assert (stats.input_tokens, stats.output_tokens, stats.stop_reason) == (25, 15, "end_turn")
 
 
+def test_sse_input_tokens_include_the_cache():
+    # What Ollama really sent in Task 3: message_start has an estimate (10), message_delta the real
+    # numbers, split like Anthropic's (1 new + 37 read from the cache). Task 8: the whole prompt = 38.
+    lines = [
+        "event: message_start",
+        'data: {"type": "message_start", "message": {"content": [], "usage": {"input_tokens": 10, "output_tokens": 0}}}',
+        "",
+        "event: content_block_delta",
+        'data: {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "Hi"}}',
+        "",
+        "event: message_delta",
+        'data: {"type": "message_delta", "delta": {"stop_reason": "end_turn"}, '
+        '"usage": {"input_tokens": 1, "cache_read_input_tokens": 37, "output_tokens": 2}}',
+        "",
+    ]
+    stats = StreamStats()
+    with fake_server(lines):
+        assert "".join(stream_messages_sse(HI, stats=stats)) == "Hi"
+    assert (stats.input_tokens, stats.output_tokens) == (38, 2)  # 1 + 37 + 0, not the 10 or the 1
+
+
 def test_sse_error_event_is_an_llm_error():
     # The docs example (note 02 part 2.2): an error in the middle of a 200 OK stream.
     lines = DOCS_SSE[:12] + [
