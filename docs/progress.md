@@ -42,7 +42,12 @@
     - **إجابات الـ PR:** على الـ CPU الشغل CPU-bound، والـ async لوحده مابيسرّعش. ومع Claude (I/O-bound)، الـ ramp limits هي اللي بتحدد عدد الـ workers (أبدأ بـ ~5 وأزوّد)، والـ Batches للـ backlog (−50% ومن غير ramp limits).
     - **اتعلّمنا:** `SetEnvironmentVariable` مابيأثرش على Ollama اللي شغّال؛ لازم restart، والتأكيد من `server.log` (`OLLAMA_NUM_PARALLEL:N`).
     - التفاصيل في `observations.md`.
-- **الجاي:** **Task 8** (الـ usage والتكلفة الحقيقية) في session جديدة.
+  - ✅ **Task 8 (2026-12-19، الـ desktop، Ollama 0.34.4): الـ usage والتكلفة الحقيقية.**
+    - **`cost.py`:** `Usage` بشكل Anthropic (الـ 3 input أرقام منفصلين، و `total_input_tokens`)، و `usage_cost` (input، و read بسعر الـ hit، و 5m/1h writes، و batch × 0.5)، و `from_ollama` (الـ cached جزء من `prompt_eval`). و `prices.json` اتضاف له سعر الـ 1h write. و `test_cost` 14 test بأرقام الـ docs (100,050، و $0.0005128 لمثال الـ 1h على Haiku).
+    - **`ChatResult.cached_input_tokens`:** `input_tokens` = **كل** الـ prompt في كل الـ providers، و `cached_input_tokens` = الجزء المقري من الـ cache. `llm_client.chat` من `prompt_eval_cached_count`، و `AnthropicProvider` و `messages_raw` بيجمعوا input + read + creation.
+    - **Ollama بيعمل caching لوحده:** أول إيصال 0 cached، والـ 14 الباقيين **180** = طول الـ system prompt بالظبط، من غير `cache_control`.
+    - **Haiku 5.5:** الـ prompt (180، أو 360 لو الضعف) أقل من **512** فعمره ما هيتعمله cache. 3 few-shot = prefix 781. الشهر (1,760 إيصال): $0.102 من غير أمثلة، و $0.208 بالأمثلة، و $0.242 بالـ cache لو منتظمين كل 6 دقايق (كله writes)، و $0.153 لو عشوائيين (56.5% reads). الـ caching بيكسب من 21.7% reads، ويغلب الـ prompt القصير من 88.6% بس. يعني سنتات، ومايستاهلش على الحجم ده.
+- **PR الشغل اتفتح** (`work/04-llm-apis` ← `main`، Tasks 0–8)، ومستني الـ review والـ merge. والـ Bonus (B1/B2 محتاجين Claude API key، و B3 لأ) اختياري، في session لوحده.
 
 ## سجل الخطوات
 | الخطوة | المواد (notes + tasks) | شغلك (PR) | ملاحظات |
@@ -50,7 +55,7 @@
 | 01 — مقدمة | ✅ المصادر التلاتة اتشرحوا | ✅ اتعمله merge | خلصت ✅ |
 | 02 — الـ LLMs من منظور المستخدم | ✅ المصادر الأربعة اتشرحوا + التاسكات | ✅ اتعمله merge (`5bfdb1a`) | خلصت ✅ (Tasks 0–7 + Bonus) |
 | 03 — الموديلات والـ Providers | ✅ المصادر الخمسة اتشرحوا + التاسكات | ✅ اتعمله merge (`09c886e`، PR #9) | خلصت ✅ (Tasks 0–7، والـ Bonus اتساب) |
-| 04 — التعامل مع LLM APIs من Python | ✅ المصادر السبعة اتشرحوا + التاسكات (PR #10) | 🟡 Tasks 0–7 على `work/04-llm-apis` | التاسكات على Ollama (`/api/chat` و `/v1/messages`)، و Claude API في Bonus بس |
+| 04 — التعامل مع LLM APIs من Python | ✅ المصادر السبعة اتشرحوا + التاسكات (PR #10) | 🟡 Tasks 0–8 خلصت، والـ PR مفتوح | التاسكات على Ollama (`/api/chat` و `/v1/messages`)، و Claude API في Bonus بس |
 
 ## البيئة
 - الأجهزة: الـ **desktop الشخصي** (i5-14600K، و 32 GB DDR5، ومن غير GPU منفصل، شوف `steps/03-models-and-providers/work/hardware.md`)، ولاب الشركة (من 2026-11-09). الاتنين Windows 11 + PyCharm.
