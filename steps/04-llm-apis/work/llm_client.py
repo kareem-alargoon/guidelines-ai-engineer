@@ -37,6 +37,9 @@ class ChatResult:
     load_seconds: float = 0.0  # loading the model from disk into memory (cold start)
     prompt_eval_seconds: float = 0.0  # reading the prompt (prefill)
     eval_seconds: float = 0.0  # generating the answer token by token (decode)
+    # Step 04, Task 8: the PART of input_tokens that was read from the cache (0 = none or not reported).
+    # input_tokens is always the whole prompt (Ollama's meaning); Anthropic's providers add their parts up.
+    cached_input_tokens: int = 0
 
     @property
     def output_tokens_per_second(self) -> float:
@@ -179,6 +182,7 @@ def chat(
         load_seconds=convert_from_nanoseconds_to_seconds(data.get("load_duration", 0)),
         prompt_eval_seconds=convert_from_nanoseconds_to_seconds(data.get("prompt_eval_duration", 0)),
         eval_seconds=convert_from_nanoseconds_to_seconds(data.get("eval_duration", 0)),
+        cached_input_tokens=data.get("prompt_eval_cached_count", 0),  # part of prompt_eval_count
     )
 
 

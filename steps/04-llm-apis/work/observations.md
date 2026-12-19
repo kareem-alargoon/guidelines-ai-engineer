@@ -818,3 +818,117 @@ ok retry fail fail retry fail retry
 - **الأرقام من run واحد لكل إعداد**، والـ noise ~10%. الفرق بين 1 و 4 workers بـ `NUM_PARALLEL=4` (42%) أكبر بكتير من الـ noise، بس الفروق الصغيرة (زي 4 مقابل 8) لأ.
 - **`NUM_PARALLEL=4` اتجرّب بـ `ollama serve` مؤقت**، مش بالـ `ollama app` العادي. الـ server نفسه ونفس النسخة، بس الـ app ممكن يكون ليه إعدادات تانية.
 - **مااتجرّبش على Claude:** إجابة السؤال 2 حساب من جداول الـ docs، والـ ~2 ث للـ request افتراض.
+
+---
+
+## Task 8 — الـ usage والتكلفة الحقيقية
+
+> **البيئة:** الـ personal desktop (2026-12-19، i5-14600K، الموديل على الـ CPU)، و Ollama **0.34.4**، و `qwen2.5:3b`. الكود كتبه المساعد بطلب المتعلّم، والمتعلّم شغّل الـ tests والتجربتين ولزق الـ output. أسعار Haiku 5.5 من `prices.json` (prompts لحد 100K token).
+
+### 1. `cost.py`: شكل Anthropic
+- **`Price`** بقى فيه `cache_write_5m_per_mtok` و `cache_write_1h_per_mtok` (من غير default عن قصد: سعر ناقص = error، مش write بـ $0). و `prices.json` اتضاف له سعر الـ 1h من جدول شرح 03 جزء 3 (Haiku 0.20، و Sonnet 4، و Opus 8، و Fable 16 = 2x الـ input).
+- **`Usage`:** `input_tokens` (بعد آخر breakpoint)، و `output_tokens`، و `cache_creation_input_tokens`، و `cache_read_input_tokens`، و `cache_creation_1h_input_tokens` (جزء من الـ creation). و `total_input_tokens` = read + creation + input (الـ 1h مش بيتجمع تاني، لأنه جوه الـ creation).
+- **`usage_cost(price, usage, batch=False)`:** كل جزء بسعره: input بسعر الـ input، و read بسعر الـ hit، و الـ 5m write (`creation − 1h`) بـ `cache_write_5m`، و الـ 1h بـ `cache_write_1h`، و output بسعر الـ output. والـ batch × 0.5 على الكل. ولو `1h > creation` ← `ValueError`.
+- **`from_ollama(prompt_eval_count, prompt_eval_cached_count, eval_count)`:** الـ cached في Ollama **جزء** من الـ prompt_eval، فبيتحوّل لـ `input = prompt_eval − cached` و `cache_read = cached` و `creation = 0` (Ollama مابيبلّغش عن writes ومابيحاسبش عليها). مثال: `330 / 172 / 50` ← `input 158`، و `read 172`، و الإجمالي 330 زي ما هو.
+- **`request_cost` و `monthly_cost` القدام لسه موجودين** (`main()` بتاع `cost.py` بيستخدمهم، والـ cached فيهم جوه الـ input زي OpenAI).
+
+### 2. `ChatResult.cached_input_tokens`
+- **القرار:** `input_tokens` = **كل** الـ prompt في كل الـ providers (معنى Ollama، ونفس `StreamStats` بتاع Task 4، وده الرقم اللي بيملا الـ context window)، و `cached_input_tokens` = الجزء اللي اتقرا من الـ cache (default `0`).
+- **`llm_client.chat`:** `cached_input_tokens = prompt_eval_cached_count`. وفي REPL check: نفس الرسالة مرتين ← `19 / 0` وبعدين `19 / 18`.
+- **`parse_anthropic_message` (الـ `AnthropicProvider`) و `parse_messages_response` (Task 1):** `input_tokens = input + cache_read + cache_creation`، و `cached_input_tokens = cache_read`. أرقام Ollama الحقيقية على `/v1/messages` (`input 1`، و `cache_read 33`) بقت `34 / 33` بدل `1`.
+- **Bug اتمنع:** `experiments/structured_three_ways.py` (Task 5) كان بيجمع الـ cache بنفسه بعد `parse_anthropic_message`. بعد التغيير بقى بيتعدّ مرتين (`test_messages_input_tokens_include_cache_reads` طلّع 610 بدل 310)، فالسطر ده اتشال.
+
+### 3. الـ tests
+كل الـ tests passed عند المتعلّم: `test_cost` **14** (كانوا 7)، و `test_providers` **37** (كانوا 35)، و `test_messages_raw` 11، و `test_structured_three_ways` 14، والباقيين زي ما هما.
+
+| Test (`test_cost.py`) | الأرقام |
+|---|---|
+| `total_input_is_the_three_parts_added` | شرح 03 جزء 9: read 100,000 + creation 0 + input 50 = **100,050** |
+| `usage_cost_one_hour_cache_example` | شرح 03 جزء 12 على Haiku: `2048×0.10 + 1800×0.01 + 148×0.125 + 100×0.20 + 503×0.50 = 204.8 + 18 + 18.5 + 20 + 251.5 = 512.8` ← **$0.0005128** (batch: $0.0002564). والإجمالي 4,096 |
+| `usage_cost_replaces_the_cache_worked_example` | البديل الواضح لمثال الـ $0.348 بشكل Anthropic: `input 10,000` (مش 50,000) + `read 40,000` + `output 15,000` على Opus = **$0.348**، و `50,000 / 15,000` من غير cache = $0.50 |
+| `cache_write_costs_more_than_plain_input` | 1,000 token write على Haiku = $0.000125، مقابل $0.0001 input عادي |
+| `one_hour_bigger_than_creation_is_an_error` | `creation 10`، و `1h 20` ← `ValueError` |
+| `from_ollama_splits_the_cached_part_out` | `330 / 172 / 50` ← `158 + 172`، والإجمالي 330 |
+| `from_ollama_cached_bigger_than_prompt_is_an_error` | `100 / 200` ← `ValueError` |
+| `prices_file_matches_the_docs` | صف Opus **و** Haiku في `prices.json` = الـ docs (بالـ 6 أسعار) |
+
+والـ 6 tests القديمة بتاعة `request_cost` (الـ $0.50، و الـ $0.348، و الـ batch...) لسه passed زي ما هي.
+
+### 4. التجربة: Ollama بيعمل caching لوحده (`experiments/ollama_cache.py`)
+`unload_model` الأول (عشان الـ cache يبدأ فاضي)، وبعدين الـ 15 إيصال بالترتيب بـ `extract()` بتاع `model_eval` (نفس الـ system prompt، و temperature 0، و `format`)، على `/api/chat`، **من غير أي `cache_control`**. النتايج في `results/ollama_cache.json`.
+
+| # | lang | prompt_eval | cached | new |
+|---:|---|---:|---:|---:|
+| 1 | en | 397 | **0** | 397 |
+| 2 | ar | 413 | 180 | 233 |
+| 3 | mixed | 338 | 180 | 158 |
+| 4 | en | 302 | 180 | 122 |
+| 5 | ar | 311 | 180 | 131 |
+| 6 | en | 409 | 180 | 229 |
+| 7 | mixed | 320 | 180 | 140 |
+| 8 | ar | 304 | 180 | 124 |
+| 9 | en | 325 | 180 | 145 |
+| 10 | en | 302 | 180 | 122 |
+| 11 | mixed | 340 | 180 | 160 |
+| 12 | ar | 281 | 180 | 101 |
+| 13 | en | 295 | 180 | 115 |
+| 14 | mixed | 357 | 180 | 177 |
+| 15 | en | 263 | 180 | 83 |
+
+- **الـ system prompt لوحده = 180 Qwen token** (request فيه الـ system بس، و `max_tokens=1`).
+- **المتوسطات:** prompt_eval **330.5** (نفس eval Step 03 بالظبط)، والإيصال نفسه (330.5 − 180) **150.5** (من 83 لـ 233)، والـ output **49.8**.
+- الـ 180 الـ cached = الـ system + بداية رسالة الـ user في الـ chat template (`<|im_start|>user`)، والـ 180 بتاع الـ system لوحده = الـ system + `<|im_start|>assistant`. نفس عدد الـ tokens، عشان كده الرقمين متطابقين.
+
+### 5. الحساب (`experiments/cache_threshold.py`، من غير key)
+بيقرا `ollama_cache.json` و `prices.json`، وكل التكاليف بـ `usage_cost`.
+
+**الحد الأدنى (Haiku 5.5 = 512 token، شرح 03 جزء 7):** الـ prompt الحالي 180 ← **لأ**. ولو Claude طلّع ضعف Qwen: 360 ← **برضه لأ**. يعني `cache_control` على الـ prompt ده مش هيعمل حاجة، والـ `usage` هيرجّع `cache_creation = cache_read = 0` من غير error.
+
+**الـ few-shot:** المثال الواحد = إيصال 150.5 + JSON 49.8 = **200.3** token. الهدف `512 × 1.2 = 614` (هامش 20%، وعلى افتراض إن Claude مش بيطلّع tokens أكتر من Qwen، وده الأسوأ لعدّي الحد) ← `ceil((614 − 180) / 200.3)` = **3 أمثلة**، والـ prefix = **781** token. (مثالين = 581: بيعدّوا بفرق صغير.)
+
+**التكلفة الشهرية** (80 إيصال/يوم × 22 يوم = **1,760**، Haiku 5.5). افتراض الـ arrivals: 80 إيصال على 8 ساعات = واحد **كل 6 دقايق** في المتوسط، والـ TTL 5 دقايق (أي read أو write بيبدأه من الأول).
+
+| الحالة | $/إيصال | $/شهر |
+|---|---:|---:|
+| أ) الـ prompt الحالي، من غير cache | 0.0000579 | **0.102** |
+| ب) + 3 أمثلة، من غير cache | 0.0001180 | **0.208** |
+| ج) + أمثلة، cache، منتظمين كل 6 دقايق (0% reads، كله writes) | 0.0001375 | **0.242** |
+| ج) + أمثلة، cache، عشوائيين/Poisson (56.5% reads، 43.5% writes) | 0.0000868 | **0.153** |
+| (request write واحد / request read واحد) | 0.0001375 / 0.0000478 | |
+
+- **write:** `781×0.125 + 150.5×0.10 + 49.8×0.50 = 97.6 + 15.05 + 24.9`. **read:** `781×0.01 + 15.05 + 24.9 = 7.8 + 15.05 + 24.9`.
+- نسبة الـ reads في العشوائي = `P(الفرق عن الإيصال اللي قبله < 5 دقايق) = 1 − e^(−5/6)` = 56.5%.
+
+**نقطة التعادل:**
+- ضد **نفس الـ prompt من غير cache** (ب): من **21.7% reads** (`(write − ب) / (write − read)`، يعني الـ write بيخسر 0.25x من الـ prefix والـ read بيكسب 0.9x). ده = فرق متوسط أقل من 20.4 دقيقة لو عشوائي (**24+ إيصال/يوم**)، أو أقل من 5 دقايق لو منتظمين (**96+ إيصال/يوم**).
+- ضد **الـ prompt الحالي القصير** (أ): من **88.6% reads**، يعني فرق متوسط أقل من 2.3 دقيقة (**209+ إيصال/يوم** عشوائي).
+
+### 📋 إجابات أسئلة Task 8 (للـ PR)
+
+**1. أول إيصال كام cached؟ والباقي؟ الرقم قريب من طول الـ system prompt؟ وده بيقولك إيه عن الـ caching في Ollama؟**
+- **أول إيصال: 0** (الموديل كان لسه متحمّل بعد `unload_model`، والـ cache فاضي). **الـ 14 الباقيين: 180 بالظبط** في كل واحد، مهما كانت اللغة أو طول الإيصال.
+- **الـ 180 = طول الـ system prompt بالظبط** (180 Qwen token لوحده). يعني اللي اتعمله cache هو الـ **prefix المشترك** بس (الـ system + بداية رسالة الـ user)، وأول ما يوصل لنص الإيصال اللي بيختلف، الـ cache بيقف، والباقي (83 لـ 233 token) بيتقرا جديد.
+- **عن Ollama:** الـ caching **أوتوماتيك** ومن غير أي `cache_control`: Ollama بيحتفظ بالـ KV cache بتاعة آخر prompt جوه الموديل المتحمّل، ولما الـ request اللي بعده يبدأ بنفس الـ tokens، بيعيد استخدامها. وده **prefix matching** زي Claude بالظبط (لازم يبقى أول الـ prompt ونفس الـ tokens بالحرف)، بس:
+  - مفيش **حد أدنى** (180 اتعمله cache، و Claude محتاج 512 على Haiku 5.5).
+  - مفيش **فلوس**: المكسب وقت الـ prefill بس، مفيش write أغلى ولا read أرخص.
+  - الـ cache **جوه الـ process**: بيروح مع `unload` أو بعد الـ `keep_alive`، أو لما request بـ prompt مختلف ياخد نفس الـ slot. ومع `NUM_PARALLEL > 1` كل slot ليه cache لوحده.
+  - و `prompt_eval_count` بيعدّ **الكل** (الـ cached جواه)، عكس `input_tokens` في Anthropic. وده سبب `from_ollama`.
+
+**2. الـ caching يستاهل للإيصالات على الحجم ده؟ وإمتى يبدأ يستاهل؟**
+- **لأ، على 1,760 إيصال في الشهر مايستاهلش.** الأرقام:
+  - الـ prompt الحالي **مايتعملوش cache أصلاً** (180 < 512)، فـ `cache_control` عليه مالوش أي أثر. والتكلفة **$0.10 في الشهر**.
+  - عشان يتعمله cache لازم نضيف 3 أمثلة، ودي **بتضاعف** التكلفة ($0.21) من غير cache.
+  - والـ cache بعدها: لو الإيصالات منتظمة (كل 6 دقايق > TTL 5)، **كل request write** ← **$0.24**، يعني **أغلى** من من غير cache. ولو عشوائية (56.5% reads) ← **$0.15**، يعني بيوفّر 5.5 سنت في الشهر مقارنةً بالأمثلة من غير cache، بس **لسه أغلى بـ 5 سنت** من الـ prompt الحالي.
+  - كل الأرقام **سنتات**، والـ caching هنا تمرين فهم مش توفير.
+- **إمتى يبدأ يستاهل:**
+  - **ضد نفس الـ prompt من غير cache:** لما **21.7%** على الأقل من الـ requests تبقى reads. يعني **24+ إيصال/يوم** لو جايين عشوائي، أو **96+** لو منتظمين (فرق أقل من 5 دقايق). إحنا عند 80، فالـ cache كسبان لو عشوائي بس.
+  - **ضد الـ prompt الحالي القصير:** محتاج **88.6% reads** ≈ **209+ إيصال/يوم**. تحت كده، الأمثلة + الـ cache أغلى من إنك ماتضيفش أمثلة خالص.
+  - **والسبب الحقيقي لإضافة الأمثلة مش التكلفة:** لو حسّنت الدقة (غلطات الـ vendor في Step 03)، يبقى الـ caching هو اللي بيخلّيها أرخص، مش العكس. ده محتاج eval بالأمثلة الأول.
+  - **الـ caching بيفرق بجد** لما الـ prefix كبير (مستند، RAG، tools كتير، تاريخ chat طويل) والـ requests كتير وقريبة من بعض: الـ read = 0.1x، فـ prefix 50,000 token بيتقرا 100 مرة في الساعة هو اللي بيوفّر فلوس فعلاً. وعلى حجم قليل ومتفرّق، الـ **1h cache** (2x write) أو الـ pre-warming (B3) ممكن يكونوا أنسب.
+
+### ⚠️ حدود معروفة
+- **الـ token counts من tokenizer Qwen**، مش Claude (شرح 03 جزء 13). الرقم الحقيقي محتاج `count_tokens` (B1، محتاج key).
+- **`uv run python cost.py` بيقع** بـ `FileNotFoundError`: `main()` بيقرا `experiments/results/model_eval.json`، والملف ده فضل في Step 03 ومااتنقلش في Task 0. موجود من قبل Task 8، والـ tests مش بتتأثر. و `main()` لسه بـ `request_cost` (شكل OpenAI) ومابيحسبش الـ writes. الحساب الصح للإيصالات بقى في `cache_threshold.py`.
+- **الـ arrivals افتراض:** 80/يوم على 8 ساعات، "منتظمين" أو "Poisson". الواقع ممكن يبقى متجمّع (الصبح، أو آخر الشهر)، وده بيزوّد الـ reads.
+- **مااتعملش eval بالـ 3 أمثلة:** مانعرفش هيحسّنوا الدقة ولا لأ، ولا طولهم بالظبط (200.3 متوسط).
+- **أول request في اليوم دايماً write**، ومتجاهل في الحالة المنتظمة (1 من 80).

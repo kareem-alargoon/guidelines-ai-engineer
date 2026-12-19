@@ -122,11 +122,9 @@ def extract_messages(client: anthropic.Anthropic, text: str, model: str, ground_
         # and A runs at 0: extra_body puts it in the JSON body without the SDK checking it.
         extra_body={"temperature": 0},
     )
+    # Ollama may report the repeated prefix as cache reads (Task 4: in 1, cache 33). Since Task 8
+    # parse_anthropic_message adds the cache parts to input_tokens itself, so the schema C adds still counts.
     result = parse_anthropic_message(message, time.perf_counter() - start)
-    # Ollama may report the repeated prefix as cache reads (Task 4: in 1, cache 33). Count all of it,
-    # like stream_with_sdk does, or the schema C adds would vanish from the average.
-    usage = message.usage
-    result.input_tokens += (usage.cache_read_input_tokens or 0) + (usage.cache_creation_input_tokens or 0)
     return to_outcome(result)
 
 

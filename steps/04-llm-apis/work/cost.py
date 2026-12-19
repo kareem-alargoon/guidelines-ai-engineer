@@ -15,6 +15,8 @@ class Price:
     input_per_mtok: float
     output_per_mtok: float
     cache_hit_per_mtok: float
+    cache_write_5m_per_mtok: float  # cache write with the default 5-minute TTL (1.25x input)
+    cache_write_1h_per_mtok: float  # cache write with ttl: 1h (2x input)
 
 
 def load_prices(path: Path = PRICES_FILE) -> list[Price]:
@@ -26,6 +28,8 @@ def load_prices(path: Path = PRICES_FILE) -> list[Price]:
             input_per_mtok=m["input_per_mtok"],
             output_per_mtok=m["output_per_mtok"],
             cache_hit_per_mtok=m["cache_hit_per_mtok"],
+            cache_write_5m_per_mtok=m["cache_write_5m_per_mtok"],
+            cache_write_1h_per_mtok=m["cache_write_1h_per_mtok"],
         )
         for m in data["models"]
     ]
@@ -33,6 +37,41 @@ def load_prices(path: Path = PRICES_FILE) -> list[Price]:
 
 MTOK = 1_000_000
 BATCH_DISCOUNT = 0.5  # Batch API = 50% off input and output (pricing page p.7)
+
+
+@dataclass
+class Usage:
+    """Token counts in Anthropic's shape: the three input numbers are separate, they don't overlap."""
+    input_tokens: int                        # after the last cache breakpoint (not cached, not written)
+    output_tokens: int
+    cache_creation_input_tokens: int = 0     # written to the cache now (5m + 1h together)
+    cache_read_input_tokens: int = 0         # read from the cache
+    cache_creation_1h_input_tokens: int = 0  # the part of cache_creation written with ttl: 1h
+
+    @property
+    def total_input_tokens(self) -> int:
+        # Note 03 part 9: total = read + written + new
+        return self.cache_read_input_tokens + self.cache_creation_input_tokens + self.input_tokens
+
+
+def usage_cost(price: Price, usage: Usage, batch: bool = False) -> float:
+    """Dollar cost of one request from an Anthropic-shaped Usage (the parts are separate).
+
+    Each part pays its own price: new input, cache reads (hit price), cache writes
+    (5m or 1h price) and output. batch=True halves everything (the discounts stack).
+    """
+    write_1h = usage.cache_creation_1h_input_tokens
+    write_5m = usage.cache_creation_input_tokens - write_1h
+    if write_5m < 0:
+        raise ValueError("cache_creation_1h_input_tokens is part of cache_creation_input_tokens, "
+                         "so it can't be bigger")
+
+    cost = (usage.input_tokens * price.input_per_mtok
+            + usage.cache_read_input_tokens * price.cache_hit_per_mtok
+            + write_5m * price.cache_write_5m_per_mtok
+            + write_1h * price.cache_write_1h_per_mtok
+            + usage.output_tokens * price.output_per_mtok) / MTOK
+    return cost * BATCH_DISCOUNT if batch else cost
 
 
 def request_cost(price: Price, input_tokens: int, output_tokens: int,
@@ -54,6 +93,23 @@ def request_cost(price: Price, input_tokens: int, output_tokens: int,
             + cached_tokens * price.cache_hit_per_mtok
             + output_tokens * price.output_per_mtok) / MTOK
     return cost * BATCH_DISCOUNT if batch else cost
+
+
+def from_ollama(prompt_eval_count: int, prompt_eval_cached_count: int, eval_count: int) -> Usage:
+    """Ollama's numbers (cached is PART of prompt_eval) -> Anthropic's shape (separate parts).
+
+    Ollama doesn't report cache writes (and doesn't charge for them), so cache_creation stays 0.
+    """
+    if min(prompt_eval_count, prompt_eval_cached_count, eval_count) < 0:
+        raise ValueError("token counts can't be negative")
+    if prompt_eval_cached_count > prompt_eval_count:
+        raise ValueError(f"prompt_eval_cached_count ({prompt_eval_cached_count}) is part of "
+                         f"prompt_eval_count ({prompt_eval_count}), so it can't be bigger")
+    return Usage(
+        input_tokens=prompt_eval_count - prompt_eval_cached_count,
+        output_tokens=eval_count,
+        cache_read_input_tokens=prompt_eval_cached_count,
+    )
 
 
 def monthly_cost(price: Price, avg_input: float, avg_output: float, requests_per_day: int,

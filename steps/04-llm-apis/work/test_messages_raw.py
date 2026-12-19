@@ -114,8 +114,9 @@ def test_real_ollama_response():
     }
     result = parse_messages_response(data, duration_seconds=0.5)
     assert result.text == "Hello! I'm here to assist you."
-    # Anthropic's meaning: only the tokens NOT read from the cache (1 of 35). Task 8 adds the cached part.
-    assert result.input_tokens == 1
+    # Task 8: input_tokens = the whole prompt (1 new + 34 read), cached_input_tokens = the 34 read.
+    assert result.input_tokens == 35
+    assert result.cached_input_tokens == 34
     assert result.output_tokens == 42
 
 

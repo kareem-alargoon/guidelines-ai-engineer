@@ -56,15 +56,17 @@ def first_text(content: list[dict]) -> str:
 def parse_messages_response(data: dict, duration_seconds: float) -> ChatResult:
     """Map a Messages API response to our ChatResult. Pure: no network.
 
-    input_tokens keeps Anthropic's meaning: only the tokens NOT read from the cache
-    (cache_read_input_tokens is separate). llm_client.chat puts the whole prompt there;
-    Task 8 adds cached_input_tokens to fix that.
+    input_tokens is the whole prompt, like llm_client.chat (Task 8): Anthropic's separate parts
+    (new + read from the cache + written to the cache) added up. cached_input_tokens = the part read.
     The response has no timing, so the caller measures duration_seconds; load/eval times stay 0.0.
     """
     usage = data.get("usage") or {}
+    cache_read = usage.get("cache_read_input_tokens") or 0
+    cache_write = usage.get("cache_creation_input_tokens") or 0
     return ChatResult(
         text=first_text(data.get("content") or []),
-        input_tokens=usage.get("input_tokens", 0),
+        input_tokens=usage.get("input_tokens", 0) + cache_read + cache_write,
+        cached_input_tokens=cache_read,
         output_tokens=usage.get("output_tokens", 0),
         duration_seconds=duration_seconds,
         stop_reason=data.get("stop_reason") or "unknown",  # end_turn, max_tokens... passed as is

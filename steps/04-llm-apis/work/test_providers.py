@@ -243,6 +243,21 @@ def test_anthropic_normal_answer_is_mapped():
     assert result.duration_seconds == 0.8
 
 
+def test_anthropic_cache_parts_are_added_up():
+    # Task 8: Anthropic's parts are separate. Ollama's /v1/messages sent input 1 + cache_read 33 (Task 3).
+    message = fake_message([text_block("Hi")], input_tokens=1)
+    message.usage.cache_read_input_tokens = 33
+    message.usage.cache_creation_input_tokens = None  # the SDK gives None when the server sends nothing
+    result = parse_anthropic_message(message, duration_seconds=0.1)
+    assert result.input_tokens == 34  # the whole prompt, like Ollama's prompt_eval_count
+    assert result.cached_input_tokens == 33
+
+
+def test_anthropic_no_cache_fields_means_zero_cached():
+    result = parse_anthropic_message(fake_message([text_block("Hi")]), duration_seconds=0.1)
+    assert result.cached_input_tokens == 0
+
+
 def test_anthropic_thinking_block_first_is_skipped():
     # A thinking block has no .text at all: content[0].text would raise AttributeError.
     thinking = SimpleNamespace(type="thinking", thinking="The user asks about Laravel...")

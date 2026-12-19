@@ -85,12 +85,18 @@ def parse_anthropic_message(message, duration_seconds: float) -> ChatResult:
     No text block at all gives "" (like parse_openai_response on a tool call); stop_reason says why.
     """
     texts = [block.text for block in message.content if block.type == "text"]
+    usage = message.usage
+    # Anthropic's three input numbers are separate (Task 8). ChatResult.input_tokens is the whole prompt,
+    # like Ollama's, so add them up; the cache fields can be None or missing, hence `or 0`.
+    cache_read = getattr(usage, "cache_read_input_tokens", None) or 0
+    cache_write = getattr(usage, "cache_creation_input_tokens", None) or 0
     return ChatResult(
         text="".join(texts),
-        input_tokens=message.usage.input_tokens,
-        output_tokens=message.usage.output_tokens,
+        input_tokens=usage.input_tokens + cache_read + cache_write,
+        output_tokens=usage.output_tokens,
         duration_seconds=duration_seconds,
         stop_reason=message.stop_reason or "unknown",  # end_turn, max_tokens, stop_sequence... passed as is
+        cached_input_tokens=cache_read,
     )
 
 
